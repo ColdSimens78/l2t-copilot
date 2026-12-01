@@ -125,22 +125,30 @@ impl CockpitCore {
     /// sections.rs, issue #3) + нормализация текстовых отчётов. Результат
     /// запоминается как эталон Self-Check.
     pub async fn analyze_loop(&mut self, path: &Path) -> CoreResult<XRayReport> {
+        let report = self.analyze_report(path, "analyze_loop").await?;
+        self.last_loop_xray = Some(report.clone());
+        Ok(report)
+    }
+
+    /// Чистый анализ файла: тот же XRayReport и журнал шины, но БЕЗ записи
+    /// эталона (R1: `analyze_loop` — единственный писатель `last_loop_xray`;
+    /// Self-Check и прочие измерения баунса обязаны эталон не подменять,
+    /// иначе второй Self-Check сравнивает баунс с предыдущим баунсом).
+    pub async fn analyze_report(&mut self, path: &Path, command: &str) -> CoreResult<XRayReport> {
         let rhythm = self
-            .analyzer_text(path, "rhythm_analysis", "analyze_loop")
+            .analyzer_text(path, "rhythm_analysis", command)
             .await?;
-        let info = self
-            .analyzer_text(path, "audio_info", "analyze_loop")
-            .await?;
+        let info = self.analyzer_text(path, "audio_info", command).await?;
         let spectral = self
-            .analyzer_text(path, "spectral_features", "analyze_loop")
+            .analyzer_text(path, "spectral_features", command)
             .await?;
         let harmonic = self
-            .analyzer_text(path, "harmonic_analysis", "analyze_loop")
+            .analyzer_text(path, "harmonic_analysis", command)
             .await?;
         let (key, key_confidence) = ap::key_of(&harmonic)?;
         let (bpm, bpm_confidence) = ap::tempo_of(&rhythm)?;
         let (lufs, true_peak) = ap::loudness_of(&spectral)?;
-        let report = XRayReport {
+        Ok(XRayReport {
             bpm,
             bpm_confidence,
             // текстовый режим analyzer альтернативный темп не отдаёт
@@ -154,9 +162,7 @@ impl CockpitCore {
             bands: ap::bands_of(&spectral)?,
             // beats/сек — прокси (текстовый режим onset-density не отдаёт)
             onset_density: ap::onset_density_of(&rhythm, &info),
-        };
-        self.last_loop_xray = Some(report.clone());
-        Ok(report)
+        })
     }
 
     /// C5 (ipc-контракт v0.2): analyze_loop с `copy_into_workspace` —
@@ -575,7 +581,8 @@ impl CockpitCore {
             tool: "run_self_check".into(),
             message: "нет эталона — сначала analyze_loop(loop.wav)".into(),
         })?;
-        let bounce = self.analyze_loop(bounce_path).await?;
+        // R1: чистый анализ баунса — эталон лупа не подменяется
+        let bounce = self.analyze_report(bounce_path, "run_self_check").await?;
         let key_match = keys::keys_match(&loop_xray.key, &bounce.key);
         let tempo_match = tempo_match(loop_xray.bpm, bounce.bpm);
         let lufs_delta = round2(bounce.lufs - loop_xray.lufs);

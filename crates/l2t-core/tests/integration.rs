@@ -801,10 +801,51 @@ async fn export_track_hits_mastering_target_on_demo_session() {
 }
 
 
+// ------------------------------------------------------------- R1 ----
+
+/// Self-Check не подменяет эталон лупа: analyze_loop → run_self_check(b1)
+/// → run_self_check(b2), и lufs_delta обязано быть b2.lufs − loop.lufs
+/// (до фикса второй Self-Check сравнивал b2 с b1).
+#[tokio::test]
+async fn self_check_keeps_loop_reference() {
+    let an_cfg = resolve_audio_analyzer();
+    if !an_cfg.command.is_file() {
+        eprintln!("SKIP: audio-analyzer не найден");
+        return;
+    }
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(an_cfg, broken_midi, tempfile_staging("r1")).await;
+
+    let loop_file = std::env::temp_dir().join("l2t-r1-loop.wav");
+    write_sine_wav_amp(&loop_file, 6000.0); // ≈ −15.5 LUFS
+    let loop_ref = core.analyze_loop(&loop_file).await.expect("эталон лупа");
+
+    let b1 = std::env::temp_dir().join("l2t-r1-b1.wav");
+    write_sine_wav(&b1); // ≈ −9.5 LUFS
+    core.run_self_check(&b1).await.expect("self-check b1");
+
+    let b2 = std::env::temp_dir().join("l2t-r1-b2.wav");
+    write_sine_wav_amp(&b2, 3000.0); // ≈ −21.5 LUFS
+    let check2 = core.run_self_check(&b2).await.expect("self-check b2");
+
+    let b2_report = core.analyze_report(&b2, "probe").await.expect("отчёт b2");
+    let expected = b2_report.lufs - loop_ref.lufs;
+    assert!(
+        (check2.lufs_delta - expected).abs() < 0.1,
+        "lufs_delta {} != b2.lufs − loop.lufs ({expected}) — эталон подменён",
+        check2.lufs_delta
+    );
+    core.shutdown().await;
+}
+
 // ------------------------------------------ Acceptance + Mix (v0.3) ----
 
-fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {
-    l2t_core::contract::Suggestion {
+fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {    l2t_core::contract::Suggestion {
         version,
         part,
         notes: vec![],
