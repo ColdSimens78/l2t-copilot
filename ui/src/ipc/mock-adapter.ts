@@ -1,5 +1,5 @@
 /**
- * MOCK-адаптер CockpitApi: симуляция ядра по контрактной семантике (v0.2.1).
+ * MOCK-адаптер CockpitApi: симуляция ядра по контрактной семантике (v0.3).
  * Работает в браузере — дев-харнессе; в окне его сменяет tauri-адаптер,
  * экраны не меняются. Поведение и ФОРМЫ ДАННЫХ сняты с живого ядра
  * (прогоны спайка и e2e), чтобы браузер показывал то же, что окно:
@@ -7,12 +7,15 @@
  *   значения в диапазоне ~1e-3…1e-7), LUFS, true peak;
  * - анализ ~55–91 мс (имитируем 350 мс, чтобы увидеть AI Dock),
  *   генерация 0.3–0.9 с, рендер микса ~1 с;
- * - на партию одна актуальная версия: accept/reject только текущей,
+ * - на партию одну актуальную версию: accept/reject только текущей,
  *   повторный accept той же версии — ошибка (иначе плодились бы дубль-треки);
  * - Self-Check: lufs_delta = микс − луп, bands_delta = прирост по полосам
  *   от принятых партий; verdict ok ⇔ тональность и темп совпали;
  * - export_track: рендер движком в <workspace>/export, с целью громкости —
- *   normalize по пику (цель не гарантирована: как правило, чуть ниже);
+ *   точный гейн до цели (v0.2.2), когда хватает запаса по пику;
+ * - C8 (Микс): mix_snapshot из значений дорожек, mix_suggest — детерминированные
+ *   карточки от разброса громкостей и центра-скученности, apply/revert —
+ *   обратная команда из сохранённого current, A/B — mix_mute;
  * - превью-WAV появляется асинхронно после generate (конвенция C2);
  * - таймаут ≠ отказ: bus_log timeout → затем inspect ok (правило 2 шины);
  * - прогрев движка ~8 с при wake (урок PoC — имитируем 3 с).
@@ -22,12 +25,18 @@
  * что и у приложения, в т.ч. после hot-reload), на живое ядро не влияет.
  */
 import type {
+  ApplyMixOutput,
   BusLogEvent,
   BusState,
   ExportTrackInput,
   ExportTrackOutput,
   HostStatusEvent,
+  MixSnapshot,
+  MixSuggestInput,
+  MixSuggestion,
+  MixSuggestions,
   PartId,
+  RevertMixOutput,
   SelfCheckReport,
   Suggestion,
   SuggestionUpdatedEvent,
@@ -81,7 +90,35 @@ const state = {
   loopAnalyzed: false,
   /** Громкость экспортов по пути: Self-Check меряет тот же файл. */
   exportLufs: new Map<string, number>(),
+  /** Значения микса дорожек — mix_snapshot (C8); заводятся при accept. */
+  mix: {} as Record<string, { volume_db: number; pan: number; mute: boolean; solo: boolean }>,
+  /** Нерешённые предложения последнего mix_suggest. */
+  mixSuggestions: [] as MixSuggestion[],
+  /** Применённые предложения: id → карточка; в ней current для revert (§0.4). */
+  mixApplied: {} as Record<string, MixSuggestion>,
+  mixSeq: 0,
 };
+
+/** Значения микса, с которых движок заводит дорожку импортированной партии. */
+const MIX_DEFAULTS: Record<string, { volume_db: number; pan: number }> = {
+  bass: { volume_db: -4.5, pan: 0 },
+  chords: { volume_db: -2, pan: 0 },
+  drums: { volume_db: -6, pan: 0 },
+};
+
+/** Последняя громкость экспорта — master-строка сводки и master_target. */
+function lastBounceLufs(): number {
+  let lufs: number | null = null;
+  for (const value of state.exportLufs.values()) lufs = value;
+  return lufs ?? round2(LOOP_LUFS + mixLufsDelta());
+}
+
+/** Δ суб-баса принятых партий против лупа, дБ — метрика gain-карточек. */
+function subBassDelta(): number {
+  let sum = 0;
+  for (const track of state.tracks) sum += LAYER_BANDS[track.part]?.sub_bass ?? 0;
+  return round2(10 * Math.log10((LOOP_BANDS.sub_bass + sum) / LOOP_BANDS.sub_bass));
+}
 
 /** Громкость и полосы «лупа» мока — то же, что отдаёт analyzeLoop. */
 const LOOP_LUFS = -12.0;
@@ -126,11 +163,15 @@ function emitTimeoutThenInspect(command: string) {
 
 function toolOf(command: string): string {
   if (command.startsWith("analyze") || command.startsWith("run_self")) return "audio-analyzer";
+  if (command === "mix_suggest") return "core";
   if (
     command.startsWith("accept") ||
     command.startsWith("reject") ||
     command === "adopt_loop" ||
-    command === "export_track"
+    command === "export_track" ||
+    command === "apply_mix" ||
+    command === "revert_mix" ||
+    command.startsWith("mix_")
   )
     return "soundcraft";
   return "midi-gen";
@@ -394,6 +435,9 @@ export const mockAdapter: CockpitApi & {
         kind: "midi",
         clips: [{ start: 0, end, notes: suggestion.notes.length }],
       });
+      // движок заводит уровни по умолчанию — сводка Микса и mix_suggest живут
+      const defaults = MIX_DEFAULTS[part] ?? { volume_db: -6, pan: 0 };
+      state.mix[`track-${trackId}`] = { ...defaults, mute: false, solo: false };
       cur.status = "accepted";
       emitSuggestion(part);
       // imported_tracks — имена дорожек движка (как в ядре)
@@ -484,6 +528,179 @@ export const mockAdapter: CockpitApi & {
     logHandlers.add(handler);
     return () => logHandlers.delete(handler);
   },
+
+  // ── C8 (v0.3): AI Mix Assistant ──
+
+  async mixSnapshot() {
+    // pull-команда: дешёвая, без панели «подожди» — задержки почти нет
+    await delay(80);
+    if (state.engine !== "up") {
+      return { engine: state.engine, tracks: [], bounce_lufs: null } satisfies MixSnapshot;
+    }
+    return {
+      engine: state.engine,
+      tracks: state.tracks.map((t) => ({
+        id: t.id,
+        name: t.name,
+        ...(state.mix[t.id] ?? { volume_db: -6, pan: 0, mute: false, solo: false }),
+      })),
+      bounce_lufs: lastBounceLufs(),
+    };
+  },
+
+  async mixSuggest({ bounce_path, loop_report }: MixSuggestInput): Promise<MixSuggestions> {
+    return runCommand("mix_suggest", async () => {
+      await delay(900);
+      if (state.engine !== "up") {
+        throw new Error("движок SoundCraft не подключён — микс живёт в DAW-движке");
+      }
+      if (!bounce_path.startsWith(WORKSPACE)) {
+        throw new Error(`Bounce вне workspace (${bounce_path}) — правило 1 шины`);
+      }
+      const bounce_lufs = lastBounceLufs();
+      const loop_lufs = loop_report ? loop_report.lufs : state.loopAnalyzed ? LOOP_LUFS : null;
+      const lufs_delta = loop_lufs === null ? undefined : round2(bounce_lufs - loop_lufs);
+      const suggestions: MixSuggestion[] = [];
+      const tracks = state.tracks
+        .map((t) => ({ ...t, ...(state.mix[t.id] ?? { volume_db: -6, pan: 0 }) }))
+        .filter((t) => !t.mute);
+      // GAIN-BALANCE: тихие дорожки подтягиваем к самой громкой (§2 пример — бас)
+      const loudest = tracks.reduce((m, t) => Math.max(m, t.volume_db), -Infinity);
+      const quiet = tracks.filter((t) => loudest - t.volume_db >= 1.5);
+      for (const track of quiet.slice(0, 2)) {
+        const delta = round2(loudest - 1 - track.volume_db);
+        suggestions.push({
+          id: `mix-${++state.mixSeq}`,
+          target: { track_id: track.id, track_name: track.name },
+          kind: "gain_balance",
+          current: { volume_db: track.volume_db },
+          proposed: { delta_db: delta },
+          delta_display: `${delta > 0 ? "+" : ""}${delta} дБ`,
+          rationale: `разброс громкостей ${round2(loudest - track.volume_db)} дБ: дорожка теряется на фоне самой громкой`,
+          metrics: { lufs_delta, band_delta: subBassDelta() },
+          confidence: 0.82,
+          source: "l2t-core: mix_snapshot + analyzer compare",
+        });
+      }
+      // PAN-SPLIT: две не-ударные дорожки в центре — развести стерео
+      const centered = tracks.filter((t) => t.part !== "drums" && Math.abs(t.pan) < 0.15);
+      if (centered.length >= 2) {
+        const [a, b] = [...centered].sort((x, y) => y.volume_db - x.volume_db);
+        const pan = -0.55;
+        suggestions.push({
+          id: `mix-${++state.mixSeq}`,
+          target: { track_id: b.id, track_name: b.name },
+          kind: "pan_split",
+          current: { pan: b.pan },
+          proposed: { pan },
+          delta_display: `центр → ${pan < 0 ? "L" : "R"} ${Math.abs(pan)}`,
+          rationale: `${a.name} и ${b.name} в центре перекрываются в mid-полосе — пан открывает центр`,
+          metrics: { lufs_delta, band_delta: subBassDelta() },
+          confidence: 0.64,
+          source: "l2t-core: mix_snapshot + analyzer compare",
+        });
+      }
+      // MASTER-TARGET: не применение, а ссылка на P-Master экспорт с target
+      const gap = round2(-14 - bounce_lufs);
+      if (gap > 1) {
+        suggestions.push({
+          id: `mix-${++state.mixSeq}`,
+          target: { track_id: "master", track_name: "Master" },
+          kind: "master_target",
+          current: {},
+          proposed: { delta_db: gap },
+          delta_display: `${gap > 0 ? "+" : ""}${gap} дБ до Spotify −14`,
+          rationale: "точный гейн через scratch-сессию — как в экспорте с target",
+          metrics: { lufs_delta },
+          confidence: 0.9,
+          source: "l2t-core: bounce-отчёт + цель экспорта",
+        });
+      }
+      state.mixSuggestions = suggestions;
+      return {
+        summary: {
+          bounce_lufs,
+          loop_lufs,
+          targets: { spotify: -14, apple: -16 },
+        },
+        suggestions,
+      };
+    });
+  },
+
+  async applyMix({ suggestion_id }): Promise<ApplyMixOutput> {
+    return runCommand("apply_mix", async () => {
+      await delay(450);
+      if (state.engine !== "up") {
+        throw new Error("движок уснул между анализом и применением — разбуди и переанализируй");
+      }
+      const at = state.mixSuggestions.findIndex((s) => s.id === suggestion_id);
+      const card = at >= 0 ? state.mixSuggestions[at] : state.mixApplied[suggestion_id];
+      if (!card) {
+        throw new Error(`предложение ${suggestion_id} не найдено — переанализируй микс`);
+      }
+      if (card.kind === "master_target" || card.kind === "phase_check") {
+        throw new Error(`${card.kind} не применяется из панели — у карточки своя ссылка`);
+      }
+      const mix = state.mix[card.target.track_id];
+      if (!mix) {
+        throw new Error(`дорожка ${card.target.track_name} исчезла из сессии — переанализируй`);
+      }
+      const command = card.kind === "gain_balance" ? "mix_volume" : "mix_pan";
+      const params =
+        card.kind === "gain_balance"
+          ? { tracks: [card.target.track_id], delta_db: card.proposed.delta_db }
+          : { tracks: [card.target.track_id], pan: card.proposed.pan };
+      if (command === "mix_volume") mix.volume_db = round2(mix.volume_db + Number(card.proposed.delta_db));
+      else mix.pan = Number(card.proposed.pan);
+      // карточка уходит из ПРЕДЛОЖЕНИЙ в ПРИМЕНЕНО (идемпотентно для повторного)
+      if (at >= 0) state.mixSuggestions.splice(at, 1);
+      state.mixApplied[suggestion_id] = card;
+      return { applied: { command, params, result: { tracks: [card.target.track_id] } } };
+    });
+  },
+
+  async revertMix({ suggestion_id }): Promise<RevertMixOutput> {
+    return runCommand("revert_mix", async () => {
+      await delay(400);
+      if (state.engine !== "up") {
+        throw new Error("движок уснул — откат требует подключённого движка");
+      }
+      const card = state.mixApplied[suggestion_id];
+      if (!card) {
+        throw new Error(`применение ${suggestion_id} не найдено — нечего откатывать`);
+      }
+      const mix = state.mix[card.target.track_id];
+      if (!mix) {
+        throw new Error(`дорожка ${card.target.track_name} исчезла из сессии`);
+      }
+      // обратная команда из сохранённого current (§0.4), не edit.undo
+      const command = card.kind === "gain_balance" ? "mix_volume" : "mix_pan";
+      const params =
+        card.kind === "gain_balance"
+          ? { tracks: [card.target.track_id], volume_db: card.current.volume_db }
+          : { tracks: [card.target.track_id], pan: card.current.pan };
+      if (command === "mix_volume") mix.volume_db = Number(card.current.volume_db);
+      else mix.pan = Number(card.current.pan);
+      delete state.mixApplied[suggestion_id];
+      return { reverted: { command, params } };
+    });
+  },
+
+  async mixMute({ tracks, on }) {
+    return runCommand("mix_mute", async () => {
+      await delay(200);
+      if (state.engine !== "up") {
+        throw new Error("движок SoundCraft не подключён");
+      }
+      const ids = tracks ?? state.tracks.map((t) => t.id);
+      for (const id of ids) {
+        const mix = state.mix[id];
+        if (mix) mix.mute = on;
+      }
+    });
+  },
+
   onSuggestionUpdated(handler): Unsubscribe {
     suggestionHandlers.add(handler);
     return () => suggestionHandlers.delete(handler);

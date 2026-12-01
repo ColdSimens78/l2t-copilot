@@ -8,8 +8,8 @@
  * Панель ничего не чинит сама: показывает, что разошлось, и ведёт к
  * кандидатам на перегенерацию. Эталон — последний разобранный луп.
  */
-import { useCallback, useRef, useState } from "react";
-import { ArrowRight, Download, Save } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowRight, Download, MoveRight, Save } from "lucide-react";
 import type { MasterTarget } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS, PART_ORDER } from "@/lib/parts";
@@ -77,11 +77,22 @@ export function SelfCheckPanel() {
     channels,
     exportAndCheck,
     exportWav,
+    checkTargetRequest,
+    setAiTab,
     requestRackFocus,
     pushToast,
   } = useCockpit();
   const [target, setTarget] = useState<MasterTarget>("none");
   const zoneRef = useRef<HTMLElement>(null);
+
+  // MASTER-TARGET карточка Микса ведёт сюда с готовой целью
+  const appliedRequestAt = useRef(0);
+  useEffect(() => {
+    if (checkTargetRequest && checkTargetRequest.at !== appliedRequestAt.current) {
+      appliedRequestAt.current = checkTargetRequest.at;
+      setTarget(checkTargetRequest.target);
+    }
+  }, [checkTargetRequest]);
 
   const onDrop = useCallback(
     (file: DroppedFile) => {
@@ -178,6 +189,16 @@ export function SelfCheckPanel() {
                   >
                     {fileName(selfCheckPath)}
                   </p>
+                  {/* мини-вход Микса (спека ui-mix-assistant §1): светофор → что улучшить */}
+                  <button
+                    className="text-primary flex shrink-0 items-center gap-0.5 font-mono text-[10px] underline"
+                    onClick={() => setAiTab("mix")}
+                    title="ИИ измерит баланс и предложит движения ручек"
+                    type="button"
+                  >
+                    → Микс
+                    <MoveRight className="size-3" />
+                  </button>
                   <span
                     className="text-muted-foreground shrink-0 font-mono text-[10px]"
                     title="Вердикт ядра из SelfCheckReport"

@@ -16,15 +16,21 @@ import type {
   AdoptLoopInput,
   AdoptLoopOutput,
   AnalyzeLoopInput,
+  ApplyMixOutput,
   BusLogEvent,
   BusState,
   ExportTrackInput,
   ExportTrackOutput,
   GeneratePartInput,
   HostStatusEvent,
+  MixMuteInput,
+  MixSnapshot,
+  MixSuggestInput,
+  MixSuggestions,
   PartId,
   PartVersionInput,
   RegenerateInput,
+  RevertMixOutput,
   RunSelfCheckInput,
   SelfCheckReport,
   Suggestion,
@@ -57,6 +63,18 @@ export interface CockpitApi {
   runSelfCheck(input: RunSelfCheckInput): Promise<SelfCheckReport>;
   /** v0.2.1: рендер микса движком в WAV внутри песочницы — с целью громкости или без. */
   exportTrack(input: ExportTrackInput): Promise<ExportTrackOutput>;
+
+  // ── C8 (v0.3): AI Mix Assistant — предложения баланса, применение, откат ──
+  /** Текущие значения микса: pull при открытии вкладки и после apply/revert. */
+  mixSnapshot(): Promise<MixSnapshot>;
+  /** Предложения баланса для bounce: сравнение с лупом или с целями. */
+  mixSuggest(input: MixSuggestInput): Promise<MixSuggestions>;
+  /** ⚙-мутатор: применить предложение — ровно один mix_*-вызов в ядре. */
+  applyMix(input: { suggestion_id: string }): Promise<ApplyMixOutput>;
+  /** Откат применения обратной командой из сохранённого current (не undo-стек). */
+  revertMix(input: { suggestion_id: string }): Promise<RevertMixOutput>;
+  /** A/B-мутька карточки: прямой mix_mute (единственный прямой вызов, §4). */
+  mixMute(input: MixMuteInput): Promise<void>;
 
   // ── Events (ядро → UI) ──
   onBusLog(handler: (event: BusLogEvent) => void): Unsubscribe;

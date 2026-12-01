@@ -1,24 +1,23 @@
 /**
- * AI Panel — правая зона окна (спека §1): вкладки Loop X-Ray (S2) и Self-Check
- * (S6). Семейство доверия: X-Ray — про луп, Self-Check — про микс. Метка у
- * вкладки Self-Check — общий свет последнего отчёта, чтобы итог был виден,
- * даже когда открыта другая вкладка.
+ * AI Panel — правая зона окна: вкладки Loop X-Ray (S2), Self-Check (S6),
+ * Микс (C8) и Статистика (C7). Семейство доверия: X-Ray — про луп,
+ * Self-Check — про микс, Микс — что улучшить, Статистика — доверие агенту
+ * во времени. Метки при вкладках: общий свет Self-Check и пульс анализа.
+ * Вкладка живёт в store: «→ Микс» из S3/S6 и MASTER-TARGET ведут сюда.
  */
-import { useState } from "react";
 import { useCockpit } from "@/store/cockpit";
 import { LIGHT_LABEL } from "@/lib/lights";
 import { tabPanelProps } from "@/lib/tab-panel";
 import { overallLight, selfCheckRows } from "@/lib/xray";
 import { LightDot } from "@/components/cockpit/light";
 import { PanelTabs } from "@/components/cockpit/panel-tabs";
+import { MixPanel } from "@/components/cockpit/mix-panel";
 import { SelfCheckPanel } from "@/components/cockpit/self-check-panel";
 import { XRayPanel } from "@/components/cockpit/xray-panel";
-
-type AiTab = "xray" | "check";
+import { AcceptancePanel } from "@/components/cockpit/acceptance-panel";
 
 export function AiPanel() {
-  const [tab, setTab] = useState<AiTab>("xray");
-  const { selfCheck, xray, analyzing } = useCockpit();
+  const { aiTab, setAiTab, selfCheck, xray, analyzing } = useCockpit();
   // громкость строки не зависит от замера экспорта — для метки хватает отчёта
   const light = selfCheck ? overallLight(selfCheckRows(selfCheck, xray, null)) : null;
 
@@ -27,11 +26,11 @@ export function AiPanel() {
       <PanelTabs
         idPrefix="ai"
         label="AI Panel"
-        onChange={setTab}
+        onChange={setAiTab}
         tabs={[
           {
             id: "xray",
-            label: "Loop X-Ray",
+            label: "X-Ray",
             badge: analyzing ? (
               <span
                 aria-label="Слушаю луп"
@@ -45,11 +44,21 @@ export function AiPanel() {
             label: "Self-Check",
             badge: light ? <LightDot label={LIGHT_LABEL[light]} light={light} /> : null,
           },
+          { id: "mix", label: "Микс" },
+          { id: "stats", label: "Статистика" },
         ]}
-        value={tab}
+        value={aiTab}
       />
-      <div {...tabPanelProps("ai", tab)} className="flex min-h-0 flex-1 flex-col">
-        {tab === "xray" ? <XRayPanel /> : <SelfCheckPanel />}
+      <div {...tabPanelProps("ai", aiTab)} className="flex min-h-0 flex-1 flex-col">
+        {aiTab === "xray" ? (
+          <XRayPanel />
+        ) : aiTab === "check" ? (
+          <SelfCheckPanel />
+        ) : aiTab === "mix" ? (
+          <MixPanel />
+        ) : (
+          <AcceptancePanel />
+        )}
       </div>
     </aside>
   );

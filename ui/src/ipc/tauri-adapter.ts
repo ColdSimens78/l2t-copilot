@@ -15,10 +15,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
+  ApplyMixOutput,
   BusLogEvent,
   BusState,
   ExportTrackOutput,
   HostStatusEvent,
+  MixSnapshot,
+  MixSuggestions,
+  RevertMixOutput,
   SelfCheckReport,
   Suggestion,
   SuggestionUpdatedEvent,
@@ -100,6 +104,23 @@ export const tauriAdapter: CockpitApi = {
   // v0.2.1: тот же вход одним объектом `input`, что и остальные команды.
   async exportTrack(input) {
     return invoke<ExportTrackOutput>("export_track", { input });
+  },
+  // C8 (v0.3): имена команд — контракт; появятся в шелле с бэкендом Desktop,
+  // до того вызовы в окне упадут с внятной ошибкой — панель покажет её.
+  mixSnapshot() {
+    return invoke<MixSnapshot>("mix_snapshot");
+  },
+  mixSuggest(input) {
+    return invoke<MixSuggestions>("mix_suggest", { input });
+  },
+  applyMix(input) {
+    return invoke<ApplyMixOutput>("apply_mix", { input });
+  },
+  revertMix(input) {
+    return invoke<RevertMixOutput>("revert_mix", { input });
+  },
+  async mixMute(input) {
+    await invoke("mix_mute", { input });
   },
   // previewUrl не реализован: окно пока не умеет читать файлы песочницы
   // (ни asset-протокола, ни команды чтения) — [▶] честно выключен.

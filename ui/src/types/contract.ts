@@ -1,5 +1,5 @@
 /**
- * IPC-контракт: кокпит ↔ ядро — TS-зеркало docs/ipc-contract.md **v0.2.2**.
+ * IPC-контракт: кокпит ↔ ядро — TS-зеркало docs/ipc-contract.md **v0.3**.
  * Единственное место типов между React-фронтом и Rust-ядром; Rust-сторона —
  * crates/l2t-core/src/contract.rs (serde). Ручная синхронизация до v1:
  * расхождение сторон = баг. Изменения схемы — только bump версии контракта
@@ -15,6 +15,10 @@
  * v0.2.2 (точный гейн): mastering.applied + "gain" — цель достигается
  * служебной scratch-сессией движка, когда хватает запаса по пику; иначе
  * normalize-потолок и честная дистанция в delta.
+ *
+ * v0.3: C8 mix-команды ассистента (mix_snapshot/mix_mute из v0.2.2 +
+ * mix_suggest/apply_mix/revert_mix — предложения баланса с откатом
+ * обратной командой); nullable BusState; BounceResult.
  */
 
 // ─── Данные ────────────────────────────────────────────────────────────────
@@ -217,6 +221,94 @@ export interface BounceResult {
   lufs: number;
   peak_db: number;
   true_peak_db: number;
+}
+
+// ─── v0.3 · C8: AI Mix Assistant (спека ui-mix-assistant-v0) ───────────────
+
+/** Снимок микса — выход mix_snapshot (v0.2.2): уровни, пан, mute/solo. */
+export interface MixSnapshotTrack {
+  id: string;
+  name: string;
+  volume_db: number;
+  /** −1..1: минус — лево, плюс — право. */
+  pan: number;
+  mute: boolean;
+  solo: boolean;
+}
+
+export interface MixSnapshot {
+  /** Движок, на котором снят snapshot; не up — полей микса нет. */
+  engine: BusEngine;
+  tracks: MixSnapshotTrack[];
+  /** Громкость последнего bounce, если ядро её помнит; null — bounce не был. */
+  bounce_lufs: number | null;
+}
+
+/** Карточка-предложение баланса — ровно одно действие одного трека (§0.5). */
+export type MixSuggestionKind =
+  | "gain_balance"
+  | "pan_split"
+  | "master_target"
+  | "phase_check";
+
+export interface MixSuggestion {
+  /** Ядро резолвит id в mix_*-вызов при apply_mix и хранит для revert. */
+  id: string;
+  target: { track_id: string; track_name: string };
+  kind: MixSuggestionKind;
+  /** Значение из snapshot на момент анализа; для отката. */
+  current: { volume_db?: number; pan?: number };
+  /** Одно действие: дБ гейна (gain) или целевой пан (pan_split). */
+  proposed: { delta_db?: number; pan?: number };
+  /** Готовая строка для карточки: «+1.5 дБ», «L 0.3 → L 0.55». */
+  delta_display: string;
+  rationale: string;
+  /** Числа-доказательства: LUFS-дельта, Δ полос, фаза. */
+  metrics: { lufs_delta?: number; band_delta?: number; phase?: number };
+  /** 0..1. */
+  confidence: number;
+  source: string;
+}
+
+/** Выход mix_suggest: сводка сравнения + список предложений. */
+export interface MixSuggestions {
+  summary: {
+    bounce_lufs: number;
+    /** null — эталона лупа нет: сравнение с целями. */
+    loop_lufs: number | null;
+    /** Цели громкости: "spotify" → −14 и т.п. */
+    targets: Record<string, number>;
+  };
+  suggestions: MixSuggestion[];
+}
+
+export interface MixSuggestInput {
+  bounce_path: string;
+  /** reuse отчёта X-Ray (S2/S6): без него ядро сравнивает с целями. */
+  loop_report?: XRayReport;
+}
+
+/** Выход apply_mix: ровно один mix_*-вызов, который сделало ядро (§0.5). */
+export interface ApplyMixOutput {
+  applied: {
+    command: string;
+    params: Record<string, unknown>;
+    result: unknown;
+  };
+}
+
+/** Выход revert_mix: обратная команда из сохранённого current (§0.4). */
+export interface RevertMixOutput {
+  reverted: {
+    command: string;
+    params: Record<string, unknown>;
+  };
+}
+
+/** A/B-мутька (mix_mute, v0.2.2): треки без массива — вся сессия. */
+export interface MixMuteInput {
+  tracks?: string[];
+  on: boolean;
 }
 
 // ─── Events (ядро → UI) ────────────────────────────────────────────────────

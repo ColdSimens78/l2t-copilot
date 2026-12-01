@@ -25,11 +25,16 @@ import {
 import { useApi } from "@/ipc/api";
 import type {
   AcceptPartOutput,
+  ApplyMixOutput,
   BusLogEvent,
   BusState,
   ExportTrackOutput,
   MasterTarget,
+  MixSnapshot,
+  MixSuggestion,
+  MixSuggestions,
   PartId,
+  RevertMixOutput,
   SelfCheckReport,
   SuggestionUpdatedEvent,
   XRayReport,
@@ -46,7 +51,7 @@ import {
 import { fmt } from "@/lib/format";
 import { targetLabel } from "@/lib/xray";
 import {
-  applySuggestion,
+  applySuggestion as applyChannelSuggestion,
   decideVersion,
   emptyChannel,
   type ChannelState,
@@ -109,6 +114,11 @@ const DOCK_TOOL: Record<string, string> = {
   reject_part: "soundcraft",
   adopt_loop: "soundcraft",
   export_track: "soundcraft",
+  // C8: mix_suggest — композит ядра (анализатор + snapshot); применения — движок
+  mix_suggest: "core",
+  apply_mix: "soundcraft",
+  revert_mix: "soundcraft",
+  mix_mute: "soundcraft",
 };
 
 function dockVerb(command: string, arg?: string, detail?: string): string {
@@ -129,6 +139,14 @@ function dockVerb(command: string, arg?: string, detail?: string): string {
       return "проверяю микс";
     case "export_track":
       return `рендерю микс${detail ? ` (${detail})` : ""}`;
+    case "mix_suggest":
+      return "слушаю микс — ищу перекосы";
+    case "apply_mix":
+      return `применяю: ${arg ?? ""}`;
+    case "revert_mix":
+      return `откатываю: ${arg ?? ""}`;
+    case "mix_mute":
+      return "A/B: переключаю mute трека";
     default:
       return command;
   }
@@ -149,6 +167,15 @@ const basename = (path: string) => path.split("/").pop() ?? path;
 const NO_CONTEXT = "Сначала разбери луп: темп и тональность партий берутся из Loop X-Ray";
 
 // ─── Контекст ───────────────────────────────────────────────────────────────
+
+/** Вкладки AI Panel: X-Ray / Self-Check / Микс (C8) / Статистика (C7). */
+export type AiPanelTab = "xray" | "check" | "mix" | "stats";
+
+/** Запись раздела ПРИМЕНЕНО: карточка + момент применения (окно отката — сессия). */
+export interface AppliedMix {
+  card: MixSuggestion;
+  at: number;
+}
 
 export interface CockpitStore {
   // шина
@@ -224,6 +251,34 @@ export interface CockpitStore {
   /** [Save WAV]: рендер без цели и без проверки — файл уходит из приложения. */
   exportWav: () => Promise<void>;
   refreshBusState: () => Promise<void>;
+  // C8 · вкладка «Микс» (спека ui-mix-assistant-v0)
+  /** Снимок микса: pull при открытии вкладки и после apply/revert. */
+  mixSnapshot: MixSnapshot | null;
+  /** Предложения последнего mix_suggest; null — ещё не анализировали. */
+  mixSuggestions: MixSuggestions | null;
+  mixAnalyzing: boolean;
+  mixError: string | null;
+  dismissMixError: () => void;
+  mixRetry: { label: string; run: () => Promise<void> } | null;
+  /** ПРИМЕНЕНО в этой сессии: до перезапуска кокпита откатывается кнопкой. */
+  mixApplied: AppliedMix[];
+  /** Дорожки, заглушенные A/B карточкой (mix_mute; в применения не попадает). */
+  abMuted: string[];
+  refreshMixSnapshot: () => Promise<void>;
+  /** ▲ переанализ: предложения по bounce (пути из Self-Check или свой). */
+  mixSuggest: (bouncePath: string) => Promise<void>;
+  /** ⚙-мутатор: [✓ Применить] — apply_mix, ровно одно действие ядра. */
+  applySuggestion: (card: MixSuggestion) => Promise<void>;
+  /** [Откатить] — revert_mix обратной командой из сохранённого current. */
+  revertSuggestion: (id: string, label: string) => Promise<void>;
+  /** [▶ A/B] — прямой mix_mute; не считается применением (§4 спеки). */
+  toggleAb: (card: MixSuggestion) => Promise<void>;
+  // навигация AI Panel (вкладки из других зон: S3/S6 «→ Микс», MASTER-TARGET)
+  aiTab: AiPanelTab;
+  setAiTab: (tab: AiPanelTab) => void;
+  /** MASTER-TARGET: перейти в Self-Check с выбранной целью экспорта. */
+  checkTargetRequest: { target: MasterTarget; at: number } | null;
+  requestCheckTab: (target: MasterTarget) => void;
 }
 
 const StoreContext = createContext<CockpitStore | null>(null);
@@ -261,6 +316,17 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   } | null>(null);
   const [lastExport, setLastExport] = useState<ExportTrackOutput | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [mixSnapshot, setMixSnapshot] = useState<MixSnapshot | null>(null);
+  const [mixSuggestions, setMixSuggestions] = useState<MixSuggestions | null>(null);
+  const [mixAnalyzing, setMixAnalyzing] = useState(false);
+  const [mixError, setMixError] = useState<string | null>(null);
+  const [mixRetry, setMixRetry] = useState<{ label: string; run: () => Promise<void> } | null>(null);
+  const [mixApplied, setMixApplied] = useState<AppliedMix[]>([]);
+  const [abMuted, setAbMuted] = useState<string[]>([]);
+  const [aiTab, setAiTab] = useState<AiPanelTab>("xray");
+  const [checkTargetRequest, setCheckTargetRequest] = useState<{ target: MasterTarget; at: number } | null>(
+    null,
+  );
   const [busLog, setBusLog] = useState<BusLogEvent[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [dockPending, setDockPending] = useState<DockPending | null>(null);
@@ -272,9 +338,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const inflight = useRef<Op[]>([]);
   const lastAttempt = useRef<{ path: string; copy: boolean } | null>(null);
   // Свежие снимки для колбэков команд — без лишних зависимостей у useCallback
-  const live = useRef({ channels, loopFile });
+  const live = useRef({ channels, loopFile, mixApplied, abMuted });
   useEffect(() => {
-    live.current = { channels, loopFile };
+    live.current = { channels, loopFile, mixApplied, abMuted };
   });
   const musicContext = useMemo(
     () => resolveMusicContext(busState, xray, selectedBpm),
@@ -327,7 +393,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       }
     });
     const un2 = api.onSuggestionUpdated((event: SuggestionUpdatedEvent) => {
-      setChannels((map) => ({ ...map, [event.part]: applySuggestion(map[event.part], event) }));
+      setChannels((map) => ({ ...map, [event.part]: applyChannelSuggestion(map[event.part], event) }));
     });
     const un3 = api.onHostStatus((event) => {
       setHostStatus(event.engine);
@@ -662,6 +728,106 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     }
   }, [api, pushToast, run]);
 
+  // ── C8 · Микс (спека ui-mix-assistant-v0) ──
+
+  const refreshMixSnapshot = useCallback(async () => {
+    try {
+      setMixSnapshot(await api.mixSnapshot());
+    } catch {
+      /* pull: панель показывает no-engine — данные подтянутся при следующем открытии */
+    }
+  }, [api]);
+
+  const mixSuggest = useCallback(
+    async function mixSuggest(bouncePath: string) {
+      setMixAnalyzing(true);
+      setMixError(null);
+      setMixRetry({ label: "Повторить анализ", run: () => mixSuggest(bouncePath) });
+      const result = await run(
+        "mix_suggest",
+        undefined,
+        () => api.mixSuggest({ bounce_path: bouncePath }),
+        {
+          quiet: true,
+          onError: setMixError,
+          effect: (r) => `→ предложений: ${r.suggestions.length}`,
+        },
+      );
+      setMixAnalyzing(false);
+      if (result) {
+        setMixRetry(null);
+        setMixSuggestions(result);
+        // сводка живая: текущие значения могли быть сняты до анализа
+        await refreshMixSnapshot();
+      }
+    },
+    [api, refreshMixSnapshot, run],
+  );
+
+  const applySuggestion = useCallback(
+    async function applySuggestion(card: MixSuggestion) {
+      const result = await run(
+        "apply_mix",
+        `${card.target.track_name} ${card.delta_display}`,
+        () => api.applyMix({ suggestion_id: card.id }),
+        {
+          effect: (r: ApplyMixOutput) => `→ ${r.applied.command}`,
+          retry: () => void applySuggestion(card),
+        },
+      );
+      if (!result) return;
+      setMixApplied((list) => [...list, { card, at: Date.now() }]);
+      setMixSuggestions((prev) =>
+        prev ? { ...prev, suggestions: prev.suggestions.filter((s) => s.id !== card.id) } : prev,
+      );
+      // сводка обновилась — пользователь видит новое текущее (§4 спеки)
+      await refreshMixSnapshot();
+    },
+    [api, refreshMixSnapshot, run],
+  );
+
+  const revertSuggestion = useCallback(
+    async function revertSuggestion(id: string, label: string) {
+      const result = await run("revert_mix", label, () => api.revertMix({ suggestion_id: id }), {
+        effect: (r: RevertMixOutput) => `→ ${r.reverted.command}`,
+        retry: () => void revertSuggestion(id, label),
+      });
+      if (!result) return;
+      const entry = live.current.mixApplied.find((e) => e.card.id === id);
+      if (entry) {
+        // карточка возвращается в ПРЕДЛОЖЕНИЯ (статус «применение откатено» — v0: без пометки)
+        setMixApplied((list) => list.filter((e) => e.card.id !== id));
+        setMixSuggestions((prev) =>
+          prev ? { ...prev, suggestions: [...prev.suggestions, entry.card] } : prev,
+        );
+      }
+      await refreshMixSnapshot();
+    },
+    [api, refreshMixSnapshot, run],
+  );
+
+  const toggleAb = useCallback(
+    async function toggleAb(card: MixSuggestion) {
+      const on = !live.current.abMuted.includes(card.target.track_id);
+      const ok = await run(
+        "mix_mute",
+        `${card.target.track_name} — ${on ? "глушу" : "возвращаю"}`,
+        () => api.mixMute({ tracks: [card.target.track_id], on }).then(() => true as const),
+        {
+          effect: () => (on ? "→ A/B: трек заглушен — сравни" : "→ A/B: трек снова слышен"),
+          retry: () => void toggleAb(card),
+        },
+      );
+      if (ok) setAbMuted((list) => (on ? [...list, card.target.track_id] : list.filter((x) => x !== card.target.track_id)));
+    },
+    [api, run],
+  );
+
+  const requestCheckTab = useCallback((target: MasterTarget) => {
+    setCheckTargetRequest({ target, at: Date.now() });
+    setAiTab("check");
+  }, []);
+
   const dismissDock = useCallback(() => {
     // v0: «отменить показ» — строка уходит, операция в ядре продолжается
     inflight.current.forEach((o) => {
@@ -675,6 +841,10 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const dismissSelfCheckError = useCallback(() => {
     setSelfCheckError(null);
     setSelfCheckRetry(null);
+  }, []);
+  const dismissMixError = useCallback(() => {
+    setMixError(null);
+    setMixRetry(null);
   }, []);
 
   const requestRackFocus = useCallback(() => setRackFocusAt(Date.now()), []);
@@ -745,6 +915,23 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       exportAndCheck,
       exportWav,
       refreshBusState,
+      mixSnapshot,
+      mixSuggestions,
+      mixAnalyzing,
+      mixError,
+      dismissMixError,
+      mixRetry,
+      mixApplied,
+      abMuted,
+      refreshMixSnapshot,
+      mixSuggest,
+      applySuggestion,
+      revertSuggestion,
+      toggleAb,
+      aiTab,
+      setAiTab,
+      checkTargetRequest,
+      requestCheckTab,
     }),
     [
       hostStatus, busState, loopFile, analyzing, xray, xrayError, dismissXrayError,
@@ -754,6 +941,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       dockPending, dockLine, dockBackground, dismissDock, toasts, pushToast, dismissToast,
       analyzeLoop, retryAnalyze, adoptLoop, generatePart, regenerate, retryChannel,
       acceptPart, rejectPart, acceptAllReady, runSelfCheck, exportAndCheck, exportWav, refreshBusState,
+      mixSnapshot, mixSuggestions, mixAnalyzing, mixError, dismissMixError, mixRetry,
+      mixApplied, abMuted, refreshMixSnapshot, mixSuggest, applySuggestion, revertSuggestion,
+      toggleAb, aiTab, checkTargetRequest, requestCheckTab,
     ],
   );
 
