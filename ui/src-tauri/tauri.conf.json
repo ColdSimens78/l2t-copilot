@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "l2t-cockpit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "io.github.coldsimens78.l2t-cockpit",
   "build": {
     "frontendDist": "../dist",
