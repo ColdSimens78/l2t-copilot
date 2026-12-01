@@ -24,6 +24,7 @@ pub struct ServerConfig {
 
 fn home_dir() -> PathBuf {
     env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE")) // Windows
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/l2t"))
 }
