@@ -15,11 +15,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
-  ApplyMixOutput,
+  AcceptanceStats,
   BusLogEvent,
   BusState,
   ExportTrackOutput,
   HostStatusEvent,
+  MixApplyResult,
   MixSnapshot,
   MixSuggestions,
   RevertMixOutput,
@@ -114,13 +115,17 @@ export const tauriAdapter: CockpitApi = {
     return invoke<MixSuggestions>("mix_suggest", { input });
   },
   applyMix(input) {
-    return invoke<ApplyMixOutput>("apply_mix", { input });
+    return invoke<MixApplyResult>("apply_mix", { input });
   },
   revertMix(input) {
     return invoke<RevertMixOutput>("revert_mix", { input });
   },
   async mixMute(input) {
     await invoke("mix_mute", { input });
+  },
+  // C7 (v0.3): форма ef28003 — команда появится в шелле с его проводкой.
+  getAcceptanceStats() {
+    return invoke<AcceptanceStats>("get_acceptance_stats");
   },
   // previewUrl не реализован: окно пока не умеет читать файлы песочницы
   // (ни asset-протокола, ни команды чтения) — [▶] честно выключен.

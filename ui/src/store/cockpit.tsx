@@ -25,13 +25,15 @@ import {
 import { useApi } from "@/ipc/api";
 import type {
   AcceptPartOutput,
-  ApplyMixOutput,
+  AcceptanceStats,
+  ApplyMixInput,
   BusLogEvent,
   BusState,
   ExportTrackOutput,
   MasterTarget,
+  MixApplyResult,
+  MixProposal,
   MixSnapshot,
-  MixSuggestion,
   MixSuggestions,
   PartId,
   RevertMixOutput,
@@ -173,7 +175,7 @@ export type AiPanelTab = "xray" | "check" | "mix" | "stats";
 
 /** Запись раздела ПРИМЕНЕНО: карточка + момент применения (окно отката — сессия). */
 export interface AppliedMix {
-  card: MixSuggestion;
+  card: MixProposal;
   at: number;
 }
 
@@ -263,16 +265,21 @@ export interface CockpitStore {
   /** ПРИМЕНЕНО в этой сессии: до перезапуска кокпита откатывается кнопкой. */
   mixApplied: AppliedMix[];
   /** Дорожки, заглушенные A/B карточкой (mix_mute; в применения не попадает). */
-  abMuted: string[];
+  abMuted: number[];
   refreshMixSnapshot: () => Promise<void>;
   /** ▲ переанализ: предложения по bounce (пути из Self-Check или свой). */
   mixSuggest: (bouncePath: string) => Promise<void>;
-  /** ⚙-мутатор: [✓ Применить] — apply_mix, ровно одно действие ядра. */
-  applySuggestion: (card: MixSuggestion) => Promise<void>;
+  /** ⚙-мутатор: [✓ Применить] — apply_mix одной карточки; failed = ошибка. */
+  applySuggestion: (card: MixProposal) => Promise<void>;
   /** [Откатить] — revert_mix обратной командой из сохранённого current. */
   revertSuggestion: (id: string, label: string) => Promise<void>;
   /** [▶ A/B] — прямой mix_mute; не считается применением (§4 спеки). */
-  toggleAb: (card: MixSuggestion) => Promise<void>;
+  toggleAb: (card: MixProposal) => Promise<void>;
+  // C7 · вкладка «Статистика» (спека ui-acceptance-rate-v0)
+  /** Последний ответ get_acceptance_stats; null — не запрашивали. */
+  acceptanceStats: AcceptanceStats | null;
+  acceptanceError: string | null;
+  refreshAcceptanceStats: () => Promise<void>;
   // навигация AI Panel (вкладки из других зон: S3/S6 «→ Микс», MASTER-TARGET)
   aiTab: AiPanelTab;
   setAiTab: (tab: AiPanelTab) => void;
@@ -322,7 +329,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const [mixError, setMixError] = useState<string | null>(null);
   const [mixRetry, setMixRetry] = useState<{ label: string; run: () => Promise<void> } | null>(null);
   const [mixApplied, setMixApplied] = useState<AppliedMix[]>([]);
-  const [abMuted, setAbMuted] = useState<string[]>([]);
+  const [abMuted, setAbMuted] = useState<number[]>([]);
+  const [acceptanceStats, setAcceptanceStats] = useState<AcceptanceStats | null>(null);
+  const [acceptanceError, setAcceptanceError] = useState<string | null>(null);
   const [aiTab, setAiTab] = useState<AiPanelTab>("xray");
   const [checkTargetRequest, setCheckTargetRequest] = useState<{ target: MasterTarget; at: number } | null>(
     null,
@@ -361,6 +370,17 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       setHostStatus(next.engine);
     } catch {
       /* шелл ещё поднимается — состояние останется прежним, host_status поправит */
+    }
+  }, [api]);
+
+  /** pull локальной статистики: открытие вкладки + после локального решения (§3). */
+  const refreshAcceptanceStats = useCallback(async () => {
+    try {
+      setAcceptanceError(null);
+      setAcceptanceStats(await api.getAcceptanceStats());
+    } catch (error) {
+      setAcceptanceStats(null);
+      setAcceptanceError(errorText(error));
     }
   }, [api]);
 
@@ -610,8 +630,11 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       const tracks = result.imported_tracks.join(", ");
       pushToast({ tone: "ok", text: `✓ ${name} v${version} в сессии — ${tracks || "дорожка создана"}` });
       await refreshBusState();
+      // спека acceptance §3: локальное решение → немедленный повторный pull,
+      // панель Статистики обновляется в тот же кадр, что бейдж канала
+      await refreshAcceptanceStats();
     },
-    [api, patchChannel, pushToast, refreshBusState, run],
+    [api, patchChannel, pushToast, refreshAcceptanceStats, refreshBusState, run],
   );
 
   const rejectPart = useCallback(
@@ -632,9 +655,12 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
           effect: () => "→ версия отклонена",
         },
       );
-      if (ok) patchChannel(part, (c) => decideVersion(c, version, "rejected"));
+      if (ok) {
+        patchChannel(part, (c) => decideVersion(c, version, "rejected"));
+        await refreshAcceptanceStats();
+      }
     },
-    [api, patchChannel, run],
+    [api, patchChannel, refreshAcceptanceStats, run],
   );
 
   const retryChannel = useCallback(
@@ -765,13 +791,22 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   );
 
   const applySuggestion = useCallback(
-    async function applySuggestion(card: MixSuggestion) {
+    async function applySuggestion(card: MixProposal) {
       const result = await run(
         "apply_mix",
         `${card.target.track_name} ${card.delta_display}`,
-        () => api.applyMix({ suggestion_id: card.id }),
+        () =>
+          api
+            .applyMix({ proposals: [card] } satisfies ApplyMixInput)
+            .then((r: MixApplyResult) => {
+              // неудача одного предложения — честная ошибка этой карточки
+              const fail = r.failed.find((f) => f.id === card.id);
+              if (fail) throw new Error(fail.error);
+              return r;
+            }),
         {
-          effect: (r: ApplyMixOutput) => `→ ${r.applied.command}`,
+          effect: (r: MixApplyResult) =>
+            `→ ${r.applied.find((a) => a.id === card.id)?.command ?? "mix"}`,
           retry: () => void applySuggestion(card),
         },
       );
@@ -807,7 +842,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   );
 
   const toggleAb = useCallback(
-    async function toggleAb(card: MixSuggestion) {
+    async function toggleAb(card: MixProposal) {
       const on = !live.current.abMuted.includes(card.target.track_id);
       const ok = await run(
         "mix_mute",
@@ -932,6 +967,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       setAiTab,
       checkTargetRequest,
       requestCheckTab,
+      acceptanceStats,
+      acceptanceError,
+      refreshAcceptanceStats,
     }),
     [
       hostStatus, busState, loopFile, analyzing, xray, xrayError, dismissXrayError,
@@ -944,6 +982,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       mixSnapshot, mixSuggestions, mixAnalyzing, mixError, dismissMixError, mixRetry,
       mixApplied, abMuted, refreshMixSnapshot, mixSuggest, applySuggestion, revertSuggestion,
       toggleAb, aiTab, checkTargetRequest, requestCheckTab,
+      acceptanceStats, acceptanceError, refreshAcceptanceStats,
     ],
   );
 

@@ -223,92 +223,119 @@ export interface BounceResult {
   true_peak_db: number;
 }
 
-// ─── v0.3 · C8: AI Mix Assistant (спека ui-mix-assistant-v0) ───────────────
+// ─── v0.3 · C8: AI Mix Assistant (ui-mix-assistant-v0; формы ef28003) ──────
 
-/** Снимок микса — выход mix_snapshot (v0.2.2): уровни, пан, mute/solo. */
+/**
+ * Снимок микса — выход mix_snapshot: проекция session.inspect summary
+ * по треку. pan приходит как массив [значение] (форма inspect) — UI
+ * нормализует; null — движок значения не отдал.
+ */
 export interface MixSnapshotTrack {
-  id: string;
+  id: number;
   name: string;
-  volume_db: number;
-  /** −1..1: минус — лево, плюс — право. */
-  pan: number;
+  kind: string | null;
+  volume_db: number | null;
+  pan: number | number[] | null;
   mute: boolean;
   solo: boolean;
 }
 
 export interface MixSnapshot {
-  /** Движок, на котором снят snapshot; не up — полей микса нет. */
   engine: BusEngine;
   tracks: MixSnapshotTrack[];
-  /** Громкость последнего bounce, если ядро её помнит; null — bounce не был. */
-  bounce_lufs: number | null;
 }
 
 /** Карточка-предложение баланса — ровно одно действие одного трека (§0.5). */
-export type MixSuggestionKind =
+export type MixProposalKind =
   | "gain_balance"
   | "pan_split"
   | "master_target"
   | "phase_check";
 
-export interface MixSuggestion {
-  /** Ядро резолвит id в mix_*-вызов при apply_mix и хранит для revert. */
+export interface MixProposal {
+  /** Ядро резолвит карточку в mix_*-вызов при apply_mix (echo формы). */
   id: string;
-  target: { track_id: string; track_name: string };
-  kind: MixSuggestionKind;
-  /** Значение из snapshot на момент анализа; для отката. */
+  target: { track_id: number; track_name: string };
+  kind: MixProposalKind;
+  /** Значение из snapshot на момент анализа; для будущего отката. */
   current: { volume_db?: number; pan?: number };
   /** Одно действие: дБ гейна (gain) или целевой пан (pan_split). */
   proposed: { delta_db?: number; pan?: number };
-  /** Готовая строка для карточки: «+1.5 дБ», «L 0.3 → L 0.55». */
+  /** Готовая строка для карточки: «+1.5 дБ», «центр → L 0.4». */
   delta_display: string;
   rationale: string;
-  /** Числа-доказательства: LUFS-дельта, Δ полос, фаза. */
-  metrics: { lufs_delta?: number; band_delta?: number; phase?: number };
-  /** 0..1. */
+  /** Числа-доказательства: LUFS-дельта к лупу, Δ mid-полосы. */
+  metrics: { lufs_delta?: number; band_delta?: number };
+  /** 0..1 (эвристика v0: 0.5..0.75 — честно скромная). */
   confidence: number;
   source: string;
+}
+
+/** Вход mix_suggest: файл bounce внутри песочницы. */
+export interface MixSuggestInput {
+  bounce_path: string;
 }
 
 /** Выход mix_suggest: сводка сравнения + список предложений. */
 export interface MixSuggestions {
   summary: {
     bounce_lufs: number;
-    /** null — эталона лупа нет: сравнение с целями. */
-    loop_lufs: number | null;
-    /** Цели громкости: "spotify" → −14 и т.п. */
+    /** LUFS эталона лупа (mix_suggest без него даёт bounded-ошибку). */
+    loop_lufs: number;
+    /** Зазоры до целей: "spotify" → −14 − bounce и т.п. */
     targets: Record<string, number>;
   };
-  suggestions: MixSuggestion[];
+  suggestions: MixProposal[];
 }
 
-export interface MixSuggestInput {
-  bounce_path: string;
-  /** reuse отчёта X-Ray (S2/S6): без него ядро сравнивает с целями. */
-  loop_report?: XRayReport;
+/** Вход apply_mix: карточки возвращаются целиком (echo) — по одной на вызов. */
+export interface ApplyMixInput {
+  proposals: MixProposal[];
 }
 
-/** Выход apply_mix: ровно один mix_*-вызов, который сделало ядро (§0.5). */
-export interface ApplyMixOutput {
-  applied: {
-    command: string;
-    params: Record<string, unknown>;
-    result: unknown;
-  };
+/** Применённое предложение: ровно один mix_*-вызов ядра. */
+export interface MixApplied {
+  id: string;
+  command: string;
+  params: Record<string, unknown>;
+  result: unknown;
 }
 
-/** Выход revert_mix: обратная команда из сохранённого current (§0.4). */
-export interface RevertMixOutput {
-  reverted: {
-    command: string;
-    params: Record<string, unknown>;
-  };
+/** Неудалось — одно предложение не мешает остальным. */
+export interface MixFailed {
+  id: string;
+  error: string;
+}
+
+export interface MixApplyResult {
+  applied: MixApplied[];
+  failed: MixFailed[];
 }
 
 /** A/B-мутька (mix_mute, v0.2.2): треки без массива — вся сессия. */
 export interface MixMuteInput {
-  tracks?: string[];
+  tracks?: number[];
   on: boolean;
+}
+
+// ─── v0.3 · C7: Acceptance Rate (формы ef28003 — минимальное ядро) ─────────
+
+/** Статистика решений партии из manifest.json. */
+export interface PartStats {
+  part: PartId;
+  /** Всего suggestion-инстансов партии в манифесте. */
+  total: number;
+  /** Из них принятых. */
+  accepted: number;
+}
+
+/** Выход get_acceptance_stats (v0.3): общая метрика + разбивка по партиям. */
+export interface AcceptanceStats {
+  total: number;
+  accepted: number;
+  /** null, когда решений ещё не было. */
+  rate: number | null;
+  per_part: PartStats[];
 }
 
 // ─── Events (ядро → UI) ────────────────────────────────────────────────────
@@ -334,7 +361,20 @@ export interface HostStatusEvent {
   engine: BusEngine;
 }
 
-// ─── UI-local (вНЕ контракта v0.1 — мок до интеграции manifest ядра) ───────
+// ─── UI-local (вНЕ контракта v0.3 — предложено, бэкенд ожидается) ──────────
+
+/**
+ * ВНЕ контракта v0.3: откаты микса. Правило спеки (§0.4): revert = обратная
+ * команда из сохранённого current, НЕ движковый undo-стек (общий с человеком).
+ * Команда revert_mix в бэкенде ещё не выставлена (ef28003 покрыл только
+ * suggest/apply) — окно честно покажет ошибку, мок поддерживает.
+ */
+export interface RevertMixOutput {
+  reverted: {
+    command: string;
+    params: Record<string, unknown>;
+  };
+}
 
 /**
  * Запись локального manifest-лога AI Dock (мок). Ядро пишет в

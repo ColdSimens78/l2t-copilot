@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Play, RefreshCw, Undo2 } from "lucide-react";
-import type { MixSuggestion } from "@/types/contract";
+import type { MixProposal } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS } from "@/lib/parts";
 import { fmt, signed } from "@/lib/format";
@@ -23,7 +23,7 @@ import { cn } from "@/lib/utils";
 
 const AUDIO_FILE = /\.(wav|flac|aiff?|aif|mp3|ogg)$/i;
 /** Подписи типов карточек — словарь §2 спеки. */
-const KIND_LABEL: Record<MixSuggestion["kind"], string> = {
+const KIND_LABEL: Record<MixProposal["kind"], string> = {
   gain_balance: "громкость",
   pan_split: "пан",
   master_target: "до цели",
@@ -32,6 +32,12 @@ const KIND_LABEL: Record<MixSuggestion["kind"], string> = {
 
 const hhmm = (ts: number) =>
   new Date(ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+
+/** pan на проводе приходит массивом [значение] (форма inspect) — нормализуем. */
+function panValue(pan: number | number[] | null): number | null {
+  if (pan === null) return null;
+  return Array.isArray(pan) ? (pan[0] ?? null) : pan;
+}
 
 export function MixPanel() {
   const {
@@ -83,6 +89,7 @@ export function MixPanel() {
   const engineUp = hostStatus === "up";
   /** Путь для [▲ переанализ]: проверенный Self-Check файл или последний экспорт. */
   const bouncePath = selfCheckPath ?? lastExport?.path ?? null;
+  const summary = mixSuggestions?.summary ?? null;
   const cards = mixSuggestions?.suggestions ?? [];
   // [✕ Отклонить] — локальное решение, в manifest не пишется (вопрос §8 — за Lead'ом)
   const [dismissed, setDismissed] = useState<Record<string, true>>({});
@@ -100,11 +107,10 @@ export function MixPanel() {
     void mixSuggest(bouncePath);
   };
 
-  const metricLine = (card: MixSuggestion) => {
+  const metricLine = (card: MixProposal) => {
     const parts: string[] = [];
     if (card.metrics.lufs_delta !== undefined) parts.push(`LUFS Δ ${signed(card.metrics.lufs_delta, 1)}`);
-    if (card.metrics.band_delta !== undefined) parts.push(`Δ суб-бас ${signed(card.metrics.band_delta, 1)} дБ`);
-    if (card.metrics.phase !== undefined) parts.push(`фаза ${fmt(card.metrics.phase, 2)}`);
+    if (card.metrics.band_delta !== undefined) parts.push(`Δ mid ${signed(card.metrics.band_delta, 1)} дБ`);
     return parts.join(" · ");
   };
 
@@ -156,6 +162,7 @@ export function MixPanel() {
             <ul className="mt-1 flex flex-col gap-1">
               {mixSnapshot.tracks.map((track) => {
                 const part = palette.get(track.name);
+                const pan = panValue(track.pan);
                 return (
                   <li
                     className={cn(
@@ -171,19 +178,23 @@ export function MixPanel() {
                     />
                     <span className="text-card-foreground min-w-0 flex-1 truncate">{track.name}</span>
                     <span className="text-muted-foreground shrink-0">
-                      {signed(track.volume_db, 1)} дБ ·{" "}
-                      {track.pan === 0
+                      {track.volume_db !== null ? `${signed(track.volume_db, 1)} дБ` : "— дБ"} ·{" "}
+                      {pan === null || pan === 0
                         ? "центр"
-                        : `${track.pan < 0 ? "L" : "R"} ${Math.abs(track.pan)}`}
+                        : `${pan < 0 ? "L" : "R"} ${Math.abs(pan)}`}
                     </span>
                   </li>
                 );
               })}
               <li className="text-muted-foreground flex items-center gap-2 font-mono text-[11px]">
                 <span aria-hidden className="bg-foreground/40 size-2 shrink-0 rounded-full" />
-                <span className="text-card-foreground min-w-0 flex-1 truncate">Master</span>
+                <span className="text-card-foreground min-w-0 flex-1 truncate">Master bounce</span>
                 <span className="shrink-0">
-                  {mixSnapshot.bounce_lufs !== null ? `${fmt(mixSnapshot.bounce_lufs)} LUFS` : "bounce —"}
+                  {summary
+                    ? `${fmt(summary.bounce_lufs)} LUFS`
+                    : lastExport
+                      ? `${fmt(lastExport.lufs)} LUFS`
+                      : "bounce —"}
                 </span>
               </li>
             </ul>
@@ -354,7 +365,7 @@ function SuggestionCard({
   onCheckTab,
   abOn,
 }: {
-  card: MixSuggestion;
+  card: MixProposal;
   metricLine: string;
   onApply: () => void;
   onDismiss: () => void;

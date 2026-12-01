@@ -13,10 +13,11 @@
  */
 import type {
   AcceptPartOutput,
+  AcceptanceStats,
   AdoptLoopInput,
   AdoptLoopOutput,
   AnalyzeLoopInput,
-  ApplyMixOutput,
+  ApplyMixInput,
   BusLogEvent,
   BusState,
   ExportTrackInput,
@@ -27,6 +28,7 @@ import type {
   MixSnapshot,
   MixSuggestInput,
   MixSuggestions,
+  MixApplyResult,
   PartId,
   PartVersionInput,
   RegenerateInput,
@@ -65,16 +67,19 @@ export interface CockpitApi {
   exportTrack(input: ExportTrackInput): Promise<ExportTrackOutput>;
 
   // ── C8 (v0.3): AI Mix Assistant — предложения баланса, применение, откат ──
-  /** Текущие значения микса: pull при открытии вкладки и после apply/revert. */
+  /** Текущие значения микса: pull при открытии вкладки и после apply. */
   mixSnapshot(): Promise<MixSnapshot>;
-  /** Предложения баланса для bounce: сравнение с лупом или с целями. */
+  /** Предложения баланса для bounce (требует эталона Loop X-Ray). */
   mixSuggest(input: MixSuggestInput): Promise<MixSuggestions>;
-  /** ⚙-мутатор: применить предложение — ровно один mix_*-вызов в ядре. */
-  applyMix(input: { suggestion_id: string }): Promise<ApplyMixOutput>;
-  /** Откат применения обратной командой из сохранённого current (не undo-стек). */
+  /** ⚙-мутатор: применить карточки (по одной за вызов) — mix_*-вызовы ядра. */
+  applyMix(input: ApplyMixInput): Promise<MixApplyResult>;
+  /** Откат применения обратной командой; вне контракта v0.3 — бэкенд ожидается. */
   revertMix(input: { suggestion_id: string }): Promise<RevertMixOutput>;
   /** A/B-мутька карточки: прямой mix_mute (единственный прямой вызов, §4). */
   mixMute(input: MixMuteInput): Promise<void>;
+
+  // ── C7 (v0.3): Acceptance Rate — локальная статистика manifest ──
+  getAcceptanceStats(): Promise<AcceptanceStats>;
 
   // ── Events (ядро → UI) ──
   onBusLog(handler: (event: BusLogEvent) => void): Unsubscribe;

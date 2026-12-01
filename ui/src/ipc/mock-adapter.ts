@@ -25,15 +25,17 @@
  * что и у приложения, в т.ч. после hot-reload), на живое ядро не влияет.
  */
 import type {
-  ApplyMixOutput,
+  AcceptanceStats,
+  ApplyMixInput,
   BusLogEvent,
   BusState,
   ExportTrackInput,
   ExportTrackOutput,
   HostStatusEvent,
+  MixApplyResult,
   MixSnapshot,
   MixSuggestInput,
-  MixSuggestion,
+  MixProposal,
   MixSuggestions,
   PartId,
   RevertMixOutput,
@@ -41,8 +43,7 @@ import type {
   Suggestion,
   SuggestionUpdatedEvent,
   XRayReport,
-} from "@/types/contract";
-import type { CockpitApi, Unsubscribe } from "@/ipc/api";
+} from "@/types/contract";import type { CockpitApi, Unsubscribe } from "@/ipc/api";
 import { GENERATIONS } from "@/mock/generations";
 import { TARGETS } from "@/lib/xray";
 
@@ -86,17 +87,24 @@ const state = {
   current: {} as Record<string, CurrentPart>,
   /** Превью-готовность: "part:vN" → timestamp готовности WAV. */
   previews: new Map<string, number>(),
-  /** Был ли анализ лупа — эталон Self-Check (как в ядре). */
+  /** Был ли анализ лупа — эталон Self-Check и mix_suggest (как в ядре). */
   loopAnalyzed: false,
   /** Громкость экспортов по пути: Self-Check меряет тот же файл. */
   exportLufs: new Map<string, number>(),
-  /** Значения микса дорожек — mix_snapshot (C8); заводятся при accept. */
-  mix: {} as Record<string, { volume_db: number; pan: number; mute: boolean; solo: boolean }>,
+  /**
+   * Значения микса дорожек — mix_snapshot (C8); ключ — числовой id движка
+   * как строка. Master-шина есть всегда, как в inspect движка.
+   */
+  mix: {
+    "1": { volume_db: 0, pan: 0, mute: false, solo: false },
+  } as Record<string, { volume_db: number; pan: number; mute: boolean; solo: boolean }>,
   /** Нерешённые предложения последнего mix_suggest. */
-  mixSuggestions: [] as MixSuggestion[],
+  mixSuggestions: [] as MixProposal[],
   /** Применённые предложения: id → карточка; в ней current для revert (§0.4). */
-  mixApplied: {} as Record<string, MixSuggestion>,
+  mixApplied: {} as Record<string, MixProposal>,
   mixSeq: 0,
+  /** Журнал решений — источник get_acceptance_stats (C7). */
+  manifest: [] as { part: string; version: number; decision: "accepted" | "rejected" }[],
 };
 
 /** Значения микса, с которых движок заводит дорожку импортированной партии. */
@@ -106,18 +114,72 @@ const MIX_DEFAULTS: Record<string, { volume_db: number; pan: number }> = {
   drums: { volume_db: -6, pan: 0 },
 };
 
-/** Последняя громкость экспорта — master-строка сводки и master_target. */
+/** Последняя громкость экспорта — master-строка сводки Self-Check. */
 function lastBounceLufs(): number {
   let lufs: number | null = null;
   for (const value of state.exportLufs.values()) lufs = value;
   return lufs ?? round2(LOOP_LUFS + mixLufsDelta());
 }
 
-/** Δ суб-баса принятых партий против лупа, дБ — метрика gain-карточек. */
-function subBassDelta(): number {
+/** Δ mid-полосы против лупа, дБ — условие пан-карточки (как в ядре). */
+function midBandDelta(): number {
   let sum = 0;
-  for (const track of state.tracks) sum += LAYER_BANDS[track.part]?.sub_bass ?? 0;
-  return round2(10 * Math.log10((LOOP_BANDS.sub_bass + sum) / LOOP_BANDS.sub_bass));
+  for (const track of state.tracks) sum += LAYER_BANDS[track.part]?.mid ?? 0;
+  return round2(10 * Math.log10((LOOP_BANDS.mid + sum) / LOOP_BANDS.mid));
+}
+
+/**
+ * Планировщик предложений — зеркало plan_mix_proposals ядра (ef28003):
+ * гейн на master-шины к LUFS-балансу, разворот стерео при скученности
+ * центра и Δ mid ≥ 3 дБ. Confidence честно скромный, детерминизм без рандома.
+ */
+function planMixProposals(loopLufs: number, bounceLufs: number): MixProposal[] {
+  const stamps = Date.now();
+  const cards: MixProposal[] = [];
+  const delta = round2(loopLufs - bounceLufs);
+  const tracks = state.tracks.map((t) => ({
+    id: Number(t.id.replace("track-", "")),
+    name: t.name,
+    part: t.part,
+    mix: state.mix[t.id] ?? { volume_db: -6, pan: 0, mute: false, solo: false },
+  }));
+  let i = 0;
+  if (Math.abs(delta) >= 0.5) {
+    const dir = delta > 0 ? "тише" : "громче";
+    cards.push({
+      id: `mix-${stamps}-${i++}`,
+      target: { track_id: 1, track_name: "Master" },
+      kind: "gain_balance",
+      current: { volume_db: 0 },
+      proposed: { delta_db: delta },
+      delta_display: `${delta > 0 ? "+" : ""}${delta.toFixed(1)} дБ`,
+      rationale: `микс на ${Math.abs(delta).toFixed(1)} дБ ${dir} лупа (LUFS ${bounceLufs.toFixed(1)} против ${loopLufs.toFixed(1)})`,
+      metrics: { lufs_delta: delta },
+      confidence: round2(Math.min(0.75, 0.5 + 0.05 * Math.min(5, Math.abs(delta)))),
+      source: "l2t-core: mix_snapshot + analyzer compare",
+    });
+  }
+  const centered = tracks.filter(
+    (t) => t.part !== "master" && Math.abs(t.mix.pan) < 0.05 && !t.mix.mute,
+  );
+  const midDelta = midBandDelta();
+  if (centered.length >= 2 && midDelta >= 3) {
+    const quietest = [...centered].sort((a, b) => a.mix.volume_db - b.mix.volume_db)[0];
+    const pan = quietest.id % 2 === 0 ? 0.4 : -0.4;
+    cards.push({
+      id: `mix-${stamps}-${i++}`,
+      target: { track_id: quietest.id, track_name: quietest.name },
+      kind: "pan_split",
+      current: { pan: quietest.mix.pan },
+      proposed: { pan },
+      delta_display: `центр → ${pan < 0 ? "L" : "R"} ${Math.abs(pan).toFixed(1)}`,
+      rationale: `центр скучен: ${centered.length} треков без пана, Δ mid +${midDelta.toFixed(1)} дБ против лупа`,
+      metrics: { band_delta: midDelta },
+      confidence: 0.5,
+      source: "l2t-core: mix_snapshot + analyzer compare",
+    });
+  }
+  return cards;
 }
 
 /** Громкость и полосы «лупа» мока — то же, что отдаёт analyzeLoop. */
@@ -437,7 +499,8 @@ export const mockAdapter: CockpitApi & {
       });
       // движок заводит уровни по умолчанию — сводка Микса и mix_suggest живут
       const defaults = MIX_DEFAULTS[part] ?? { volume_db: -6, pan: 0 };
-      state.mix[`track-${trackId}`] = { ...defaults, mute: false, solo: false };
+      state.mix[String(trackId)] = { ...defaults, mute: false, solo: false };
+      state.manifest.push({ part, version, decision: "accepted" });
       cur.status = "accepted";
       emitSuggestion(part);
       // imported_tracks — имена дорожек движка (как в ядре)
@@ -449,6 +512,7 @@ export const mockAdapter: CockpitApi & {
     return runCommand("reject_part", async () => {
       await delay(150);
       requireCurrent(part, version).status = "rejected";
+      state.manifest.push({ part, version, decision: "rejected" });
       emitSuggestion(part);
     });
   },
@@ -529,138 +593,119 @@ export const mockAdapter: CockpitApi & {
     return () => logHandlers.delete(handler);
   },
 
-  // ── C8 (v0.3): AI Mix Assistant ──
+  // ── C8 (v0.3): AI Mix Assistant — формы зеркалят ef28003 ──
 
   async mixSnapshot() {
     // pull-команда: дешёвая, без панели «подожди» — задержки почти нет
     await delay(80);
     if (state.engine !== "up") {
-      return { engine: state.engine, tracks: [], bounce_lufs: null } satisfies MixSnapshot;
+      return { engine: state.engine, tracks: [] } satisfies MixSnapshot;
     }
+    // форма inspect: pan — массив [значение]; master-шина первой
+    const rows = [
+      { id: 1, name: "Master", kind: "master", part: "master" },
+      ...state.tracks.map((t) => ({
+        id: Number(t.id.replace("track-", "")),
+        name: t.name,
+        kind: t.kind,
+        part: t.part,
+      })),
+    ];
     return {
       engine: state.engine,
-      tracks: state.tracks.map((t) => ({
-        id: t.id,
-        name: t.name,
-        ...(state.mix[t.id] ?? { volume_db: -6, pan: 0, mute: false, solo: false }),
-      })),
-      bounce_lufs: lastBounceLufs(),
-    };
+      tracks: rows.map((row) => {
+        const mix = state.mix[String(row.id)] ?? { volume_db: -6, pan: 0, mute: false, solo: false };
+        return {
+          id: row.id,
+          name: row.name,
+          kind: row.kind,
+          volume_db: mix.volume_db,
+          pan: [mix.pan],
+          mute: mix.mute,
+          solo: mix.solo,
+        };
+      }),
+    } satisfies MixSnapshot;
   },
 
-  async mixSuggest({ bounce_path, loop_report }: MixSuggestInput): Promise<MixSuggestions> {
+  async mixSuggest({ bounce_path }: MixSuggestInput): Promise<MixSuggestions> {
     return runCommand("mix_suggest", async () => {
       await delay(900);
       if (state.engine !== "up") {
-        throw new Error("движок SoundCraft не подключён — микс живёт в DAW-движке");
+        throw new Error("движок SoundCraft не подключён — снимок микса недоступен");
       }
       if (!bounce_path.startsWith(WORKSPACE)) {
         throw new Error(`Bounce вне workspace (${bounce_path}) — правило 1 шины`);
       }
+      if (!state.loopAnalyzed) {
+        throw new Error("нет эталона лупа — сначала analyze_loop(loop.wav)");
+      }
       const bounce_lufs = lastBounceLufs();
-      const loop_lufs = loop_report ? loop_report.lufs : state.loopAnalyzed ? LOOP_LUFS : null;
-      const lufs_delta = loop_lufs === null ? undefined : round2(bounce_lufs - loop_lufs);
-      const suggestions: MixSuggestion[] = [];
-      const tracks = state.tracks
-        .map((t) => ({ ...t, ...(state.mix[t.id] ?? { volume_db: -6, pan: 0 }) }))
-        .filter((t) => !t.mute);
-      // GAIN-BALANCE: тихие дорожки подтягиваем к самой громкой (§2 пример — бас)
-      const loudest = tracks.reduce((m, t) => Math.max(m, t.volume_db), -Infinity);
-      const quiet = tracks.filter((t) => loudest - t.volume_db >= 1.5);
-      for (const track of quiet.slice(0, 2)) {
-        const delta = round2(loudest - 1 - track.volume_db);
-        suggestions.push({
-          id: `mix-${++state.mixSeq}`,
-          target: { track_id: track.id, track_name: track.name },
-          kind: "gain_balance",
-          current: { volume_db: track.volume_db },
-          proposed: { delta_db: delta },
-          delta_display: `${delta > 0 ? "+" : ""}${delta} дБ`,
-          rationale: `разброс громкостей ${round2(loudest - track.volume_db)} дБ: дорожка теряется на фоне самой громкой`,
-          metrics: { lufs_delta, band_delta: subBassDelta() },
-          confidence: 0.82,
-          source: "l2t-core: mix_snapshot + analyzer compare",
-        });
-      }
-      // PAN-SPLIT: две не-ударные дорожки в центре — развести стерео
-      const centered = tracks.filter((t) => t.part !== "drums" && Math.abs(t.pan) < 0.15);
-      if (centered.length >= 2) {
-        const [a, b] = [...centered].sort((x, y) => y.volume_db - x.volume_db);
-        const pan = -0.55;
-        suggestions.push({
-          id: `mix-${++state.mixSeq}`,
-          target: { track_id: b.id, track_name: b.name },
-          kind: "pan_split",
-          current: { pan: b.pan },
-          proposed: { pan },
-          delta_display: `центр → ${pan < 0 ? "L" : "R"} ${Math.abs(pan)}`,
-          rationale: `${a.name} и ${b.name} в центре перекрываются в mid-полосе — пан открывает центр`,
-          metrics: { lufs_delta, band_delta: subBassDelta() },
-          confidence: 0.64,
-          source: "l2t-core: mix_snapshot + analyzer compare",
-        });
-      }
-      // MASTER-TARGET: не применение, а ссылка на P-Master экспорт с target
-      const gap = round2(-14 - bounce_lufs);
-      if (gap > 1) {
-        suggestions.push({
-          id: `mix-${++state.mixSeq}`,
-          target: { track_id: "master", track_name: "Master" },
-          kind: "master_target",
-          current: {},
-          proposed: { delta_db: gap },
-          delta_display: `${gap > 0 ? "+" : ""}${gap} дБ до Spotify −14`,
-          rationale: "точный гейн через scratch-сессию — как в экспорте с target",
-          metrics: { lufs_delta },
-          confidence: 0.9,
-          source: "l2t-core: bounce-отчёт + цель экспорта",
-        });
-      }
+      const suggestions = planMixProposals(LOOP_LUFS, bounce_lufs);
       state.mixSuggestions = suggestions;
       return {
         summary: {
           bounce_lufs,
-          loop_lufs,
-          targets: { spotify: -14, apple: -16 },
+          loop_lufs: LOOP_LUFS,
+          targets: {
+            spotify: round2(-14 - bounce_lufs),
+            apple: round2(-16 - bounce_lufs),
+            loop: round2(LOOP_LUFS - bounce_lufs),
+          },
         },
         suggestions,
       };
     });
   },
 
-  async applyMix({ suggestion_id }): Promise<ApplyMixOutput> {
+  async applyMix({ proposals }: ApplyMixInput): Promise<MixApplyResult> {
     return runCommand("apply_mix", async () => {
       await delay(450);
       if (state.engine !== "up") {
         throw new Error("движок уснул между анализом и применением — разбуди и переанализируй");
       }
-      const at = state.mixSuggestions.findIndex((s) => s.id === suggestion_id);
-      const card = at >= 0 ? state.mixSuggestions[at] : state.mixApplied[suggestion_id];
-      if (!card) {
-        throw new Error(`предложение ${suggestion_id} не найдено — переанализируй микс`);
+      const applied: MixApplyResult["applied"] = [];
+      const failed: MixApplyResult["failed"] = [];
+      for (const card of proposals) {
+        const mix = state.mix[String(card.target.track_id)];
+        if (!mix) {
+          failed.push({ id: card.id, error: `дорожка ${card.target.track_name} исчезла из сессии` });
+          continue;
+        }
+        if (card.kind === "gain_balance" && card.proposed.delta_db !== undefined) {
+          mix.volume_db = round2(mix.volume_db + card.proposed.delta_db);
+          applied.push({
+            id: card.id,
+            command: "mix.volume",
+            params: { tracks: [card.target.track_id], delta_db: card.proposed.delta_db },
+            result: { tracks: [card.target.track_id] },
+          });
+        } else if (card.kind === "pan_split" && card.proposed.pan !== undefined) {
+          mix.pan = card.proposed.pan;
+          applied.push({
+            id: card.id,
+            command: "mix.pan",
+            params: { tracks: [card.target.track_id], pan: card.proposed.pan },
+            result: { tracks: [card.target.track_id] },
+          });
+        } else {
+          failed.push({
+            id: card.id,
+            error: `${card.kind} не применяется через apply_mix (карточка-ссылка/диагностика)`,
+          });
+        }
+        if (applied.some((a) => a.id === card.id) || failed.some((f) => f.id === card.id)) {
+          state.mixApplied[card.id] = card;
+          state.mixSuggestions = state.mixSuggestions.filter((s) => s.id !== card.id);
+        }
       }
-      if (card.kind === "master_target" || card.kind === "phase_check") {
-        throw new Error(`${card.kind} не применяется из панели — у карточки своя ссылка`);
-      }
-      const mix = state.mix[card.target.track_id];
-      if (!mix) {
-        throw new Error(`дорожка ${card.target.track_name} исчезла из сессии — переанализируй`);
-      }
-      const command = card.kind === "gain_balance" ? "mix_volume" : "mix_pan";
-      const params =
-        card.kind === "gain_balance"
-          ? { tracks: [card.target.track_id], delta_db: card.proposed.delta_db }
-          : { tracks: [card.target.track_id], pan: card.proposed.pan };
-      if (command === "mix_volume") mix.volume_db = round2(mix.volume_db + Number(card.proposed.delta_db));
-      else mix.pan = Number(card.proposed.pan);
-      // карточка уходит из ПРЕДЛОЖЕНИЙ в ПРИМЕНЕНО (идемпотентно для повторного)
-      if (at >= 0) state.mixSuggestions.splice(at, 1);
-      state.mixApplied[suggestion_id] = card;
-      return { applied: { command, params, result: { tracks: [card.target.track_id] } } };
+      return { applied, failed };
     });
   },
 
   async revertMix({ suggestion_id }): Promise<RevertMixOutput> {
+    // ВНЕ контракта v0.3: revert_mix бэкендом ещё не выставлен — мок
+    // поддерживает, окно покажет ошибку команды, пока Desktop не привезёт.
     return runCommand("revert_mix", async () => {
       await delay(400);
       if (state.engine !== "up") {
@@ -670,17 +715,17 @@ export const mockAdapter: CockpitApi & {
       if (!card) {
         throw new Error(`применение ${suggestion_id} не найдено — нечего откатывать`);
       }
-      const mix = state.mix[card.target.track_id];
+      const mix = state.mix[String(card.target.track_id)];
       if (!mix) {
         throw new Error(`дорожка ${card.target.track_name} исчезла из сессии`);
       }
       // обратная команда из сохранённого current (§0.4), не edit.undo
-      const command = card.kind === "gain_balance" ? "mix_volume" : "mix_pan";
+      const command = card.kind === "gain_balance" ? "mix.volume" : "mix.pan";
       const params =
         card.kind === "gain_balance"
           ? { tracks: [card.target.track_id], volume_db: card.current.volume_db }
           : { tracks: [card.target.track_id], pan: card.current.pan };
-      if (command === "mix_volume") mix.volume_db = Number(card.current.volume_db);
+      if (command === "mix.volume") mix.volume_db = Number(card.current.volume_db);
       else mix.pan = Number(card.current.pan);
       delete state.mixApplied[suggestion_id];
       return { reverted: { command, params } };
@@ -693,12 +738,36 @@ export const mockAdapter: CockpitApi & {
       if (state.engine !== "up") {
         throw new Error("движок SoundCraft не подключён");
       }
-      const ids = tracks ?? state.tracks.map((t) => t.id);
+      const ids = tracks ?? [1, ...state.tracks.map((t) => Number(t.id.replace("track-", "")))];
       for (const id of ids) {
-        const mix = state.mix[id];
+        const mix = state.mix[String(id)];
         if (mix) mix.mute = on;
       }
     });
+  },
+
+  // ── C7 (v0.3): Acceptance Rate — минимальная форма ef28003 ──
+
+  async getAcceptanceStats() {
+    await delay(60);
+    const total = state.manifest.length;
+    const accepted = state.manifest.filter((m) => m.decision === "accepted").length;
+    const per_part = (["bass", "chords", "drums"] as PartId[])
+      .filter((part) => state.manifest.some((m) => m.part === part))
+      .map((part) => {
+        const rows = state.manifest.filter((m) => m.part === part);
+        return {
+          part,
+          total: rows.length,
+          accepted: rows.filter((m) => m.decision === "accepted").length,
+        };
+      });
+    return {
+      total,
+      accepted,
+      rate: total > 0 ? Math.round((accepted / total) * 100) / 100 : null,
+      per_part,
+    } satisfies AcceptanceStats;
   },
 
   onSuggestionUpdated(handler): Unsubscribe {

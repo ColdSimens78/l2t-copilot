@@ -165,6 +165,9 @@ export function PartChannel({ part }: { part: PartId }) {
       : "";
   // в сессии уже есть другая версия партии — карточка напоминает
   const acceptedAside = acceptedBefore.filter((v) => v !== shown);
+  // мини-бейдж Acceptance Rate (спека ui-acceptance-rate §1): локальные решения
+  const decidedTotal = channel.versions.filter((v) => v.decision !== undefined).length;
+  const decidedAccepted = channel.versions.filter((v) => v.decision === "accepted").length;
   const error = channel.error;
   const errorHeadline =
     error?.retry.kind === "generate"
@@ -199,6 +202,16 @@ export function PartChannel({ part }: { part: PartId }) {
             type="button"
           >
             → Микс
+          </button>
+        ) : null}
+        {decidedTotal > 0 ? (
+          <button
+            className="text-muted-foreground shrink-0 font-mono text-[10px] underline"
+            onClick={() => setAiTab("stats")}
+            title="Принято из решённых версий канала — открыть Статистику"
+            type="button"
+          >
+            {decidedAccepted}/{decidedTotal}
           </button>
         ) : null}
         <span
