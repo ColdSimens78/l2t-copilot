@@ -341,7 +341,9 @@ pub struct MixSuggestInput {
 
 // ------------------------------------------------- Acceptance (C7, v0.3) ----
 
-/// Статистика Acceptance Rate по партии (v0.3, C7).
+/// Статистика Acceptance Rate по партии (v0.3, C7; R3 — rejected для
+/// самосогласованности: decided = accepted + rejected, pending = total −
+/// decided).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PartStats {
     pub part: Part,
@@ -349,6 +351,8 @@ pub struct PartStats {
     pub total: u64,
     /// Из них принятых.
     pub accepted: u64,
+    /// Из них отклонённых.
+    pub rejected: u64,
 }
 
 /// Агрегаты Acceptance Rate (v0.3, C7). Пустой/битый манифест — нули без
@@ -359,6 +363,7 @@ pub struct PartStats {
 pub struct AcceptanceStats {
     pub total: u64,
     pub accepted: u64,
+    pub rejected: u64,
     pub rate: Option<f64>,
     pub per_part: Vec<PartStats>,
 }
@@ -774,18 +779,22 @@ mod tests {
     }
 
     /// v0.3 (C7): rate — null, когда решённых записей нет (честный
-    /// empty-state панели).
+    /// empty-state панели); rejected делает статистику самосогласованной
+    /// (R3): decided = accepted + rejected, pending = total − decided.
     #[test]
     fn acceptance_stats_rate_null_without_decisions() {
         let s = AcceptanceStats {
             total: 2,
             accepted: 0,
+            rejected: 1,
             rate: None,
-            per_part: vec![PartStats { part: Part::Bass, total: 2, accepted: 0 }],
+            per_part: vec![PartStats { part: Part::Bass, total: 2, accepted: 0, rejected: 1 }],
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["total"], serde_json::json!(2));
+        assert_eq!(v["rejected"], serde_json::json!(1));
         assert!(v["rate"].is_null());
         assert_eq!(v["per_part"][0]["part"], serde_json::json!("bass"));
+        assert_eq!(v["per_part"][0]["rejected"], serde_json::json!(1));
     }
 }

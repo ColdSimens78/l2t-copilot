@@ -633,7 +633,11 @@ impl CockpitCore {
             .iter()
             .filter(|r| r.decision == Some(SuggestionStatus::Accepted))
             .count() as u64;
-        let decided = records.iter().filter(|r| r.decision.is_some()).count() as u64;
+        let rejected = records
+            .iter()
+            .filter(|r| r.decision == Some(SuggestionStatus::Rejected))
+            .count() as u64;
+        let decided = accepted + rejected;
         let rate = if decided == 0 {
             None
         } else {
@@ -653,12 +657,20 @@ impl CockpitCore {
                             && r.decision == Some(SuggestionStatus::Accepted)
                     })
                     .count() as u64;
-                crate::contract::PartStats { part, total, accepted }
+                let rejected = records
+                    .iter()
+                    .filter(|r| {
+                        r.suggestion.part == part
+                            && r.decision == Some(SuggestionStatus::Rejected)
+                    })
+                    .count() as u64;
+                crate::contract::PartStats { part, total, accepted, rejected }
             })
             .collect();
         crate::contract::AcceptanceStats {
             total: records.len() as u64,
             accepted,
+            rejected,
             rate,
             per_part,
         }

@@ -903,11 +903,12 @@ async fn acceptance_stats_aggregate_and_empty() {
     let s = core.get_acceptance_stats();
     assert_eq!(s.total, 4);
     assert_eq!(s.accepted, 2);
+    assert_eq!(s.rejected, 1, "R3: rejected самосогласован (decided = acc + rej)");
     assert_eq!(s.rate, Some(0.6667), "2 из 3 решённых");
     let bass = s.per_part.iter().find(|p| p.part == Part::Bass).unwrap();
-    assert_eq!((bass.total, bass.accepted), (2, 1));
+    assert_eq!((bass.total, bass.accepted, bass.rejected), (2, 1, 0));
     let drums = s.per_part.iter().find(|p| p.part == Part::Drums).unwrap();
-    assert_eq!((drums.total, drums.accepted), (1, 0));
+    assert_eq!((drums.total, drums.accepted, drums.rejected), (1, 0, 1));
     core.shutdown().await;
 }
 
