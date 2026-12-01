@@ -21,8 +21,12 @@ export function pct(part: number): string {
 
 /** Русское число с существительным: «1 нота», «2 ноты», «5 нот», «21 нота». */
 export function plural(n: number, one: string, few: string, many: string): string {
+  return `${n} ${pluralWord(n, one, few, many)}`;
+}
+
+/** Только слово формы числа: «предложение/предложения/предложений» — для фраз «N из M …». */
+export function pluralWord(n: number, one: string, few: string, many: string): string {
   const abs = Math.abs(n) % 100;
   const last = abs % 10;
-  const word = abs > 10 && abs < 20 ? many : last === 1 ? one : last >= 2 && last <= 4 ? few : many;
-  return `${n} ${word}`;
+  return abs > 10 && abs < 20 ? many : last === 1 ? one : last >= 2 && last <= 4 ? few : many;
 }

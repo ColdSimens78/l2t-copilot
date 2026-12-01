@@ -16,8 +16,10 @@ import { Copy } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import type { ChannelVersion } from "@/store/channels";
 import { PARTS, PART_ORDER, versionDiff } from "@/lib/parts";
-import { plural } from "@/lib/format";
-import type { PartId } from "@/types/contract";
+import { hasDrumFill, rhythmicPositions, voiceMotion } from "@/lib/proxies";
+import { plural, pluralWord } from "@/lib/format";
+
+import type { Note, PartId } from "@/types/contract";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +71,6 @@ export function AcceptancePanel() {
     (sum, row) => sum + row.versions.filter((v) => v.decision === "accepted").length,
     0,
   );
-
   const copySummary = () => {
     const payload = JSON.stringify(
       {
@@ -90,6 +91,45 @@ export function AcceptancePanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+      {/* общая фраза спеки §2 — по решениям этой сессии (знаменатель честный:
+          решённые; манифест ниже — факты ядра, total включает нерешённые) */}
+      {localDecided > 0 ? (
+        <section aria-label="Acceptance Rate" className="rounded-xl border p-2">
+          <p className="text-card-foreground text-sm leading-snug">
+            Ты оставляешь{" "}
+            <span className="text-success font-semibold">
+              {localAccepted} из {localDecided}
+            </span>{" "}
+            {pluralWord(localDecided, "предложение", "предложения", "предложений")} ИИ
+            <span className="text-muted-foreground text-[11px]"> (эта сессия)</span>
+          </p>
+          <div
+            aria-hidden
+            className="bg-foreground/15 mt-1.5 h-2 overflow-hidden rounded-full"
+            role="img"
+            aria-label={`Доля принятых: ${Math.round((localAccepted / localDecided) * 100)}%`}
+          >
+            <div
+              className="bg-success h-full rounded-full"
+              style={{ width: `${Math.round((localAccepted / localDecided) * 100)}%` }}
+            />
+          </div>
+          <p
+            className={cn(
+              "mt-1 font-mono text-xs",
+              localAccepted / localDecided >= 0.5 ? "text-success" : "text-warning",
+            )}
+          >
+            {Math.round((localAccepted / localDecided) * 100)}%
+          </p>
+          {localDecided < SMALL_SAMPLE ? (
+            <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+              Метрика осмысленна от ~{SMALL_SAMPLE} решений — пока это просто история решений.
+            </p>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* сводка манифеста — факты ядра (аудит R3: total включает нерешённые) */}
       <section aria-label="Сводка манифеста" className="rounded-xl border p-2">
         <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
@@ -100,51 +140,26 @@ export function AcceptancePanel() {
             Записей нет — решения появятся после первых ✓/✕ в Channel Rack.
           </p>
         ) : (
-          <>
-            <p className="text-card-foreground mt-1 text-sm leading-snug">
-              Принято{" "}
-              <span className="text-success font-semibold">
-                {accepted} из {plural(total, "записи", "записей", "записей")}
-              </span>{" "}
-              манифеста
-            </p>
+          <p className="text-card-foreground mt-1 text-sm leading-snug">
+            Принято{" "}
+            <span className="text-success font-semibold">
+              {accepted} из {plural(total, "записи", "записей", "записей")}
+            </span>{" "}
+            манифеста
             {rate !== null ? (
-              <>
-                <div
-                  aria-hidden
-                  className="bg-foreground/15 mt-1.5 h-2 overflow-hidden rounded-full"
-                  role="img"
-                  aria-label={`Доля принятых среди решённых: ${Math.round(rate * 100)}%`}
-                >
-                  <div
-                    className="bg-success h-full rounded-full"
-                    style={{ width: `${Math.round(rate * 100)}%` }}
-                  />
-                </div>
-                <p
-                  className={cn(
-                    "mt-1 font-mono text-xs",
-                    rate >= 0.5 ? "text-success" : "text-warning",
-                  )}
-                  title="доля = принятые / решённые; в total входят и нерешённые записи"
-                >
-                  {Math.round(rate * 100)}% решённых
-                </p>
-              </>
+              <span className="text-muted-foreground font-mono text-[11px]">
+                {" "}
+                · {Math.round(rate * 100)}% решённых
+              </span>
             ) : null}
-            {total < SMALL_SAMPLE ? (
-              <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
-                Метрика осмысленна от ~{SMALL_SAMPLE} решений — пока это просто история решений.
-              </p>
-            ) : null}
-          </>
+          </p>
         )}
       </section>
 
       {/* решения этой сессии — история каналов (решение по аудиту: C7 версий не несёт) */}
       <section aria-label="Решения этой сессии" className="rounded-xl border p-2">
         <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
-          Решения этой сессии
+          По каналам · эта сессия
         </h3>
         {local.length === 0 ? (
           <p className="text-muted-foreground mt-1 text-xs leading-snug">
@@ -164,9 +179,78 @@ export function AcceptancePanel() {
         </p>
       </section>
 
+      {/* режимы (спека §2): v0 каждое решение инициирует UI — только ручной */}
+      {localDecided > 0 ? (
+        <section aria-label="Режимы" className="rounded-xl border p-2 text-xs">
+          <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">Режимы</h3>
+          <p className="text-card-foreground mt-1 font-mono">
+            ручной: <span className="text-success">{localDecided}</span>
+          </p>
+          <p className="text-muted-foreground mt-0.5 text-[11px] leading-snug" title="внешние решения ядра не видит и атрибутировать не может — не притворяемся (спека §4)">
+            решения в кокпите всегда ручные; режимы agent/autopilot появятся, когда команды
+            пойдут через ядро
+          </p>
+        </section>
+      ) : null}
+
+      {/* факты генерации (прокси PRD §4) — по последней версии канала этой сессии */}
+      {local.length > 0 ? (
+        <section aria-label="Факты генерации" className="rounded-xl border p-2 text-xs">
+          <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
+            Факты генерации · последняя версия
+          </h3>
+          <ul className="mt-1 flex flex-col gap-1">
+            {local.map(({ part, versions }) => {
+              const fact = generationFact(part, versions.at(-1)!.suggestion);
+              return fact ? (
+                <li className="text-card-foreground flex items-center gap-2" key={part}>
+                  <span
+                    aria-hidden
+                    className="size-2 shrink-0 rounded-full"
+                    style={{ background: PARTS[part].color }}
+                  />
+                  <span className="truncate" title={`${PARTS[part].label}: ${fact}`}>
+                    {fact}
+                  </span>
+                </li>
+              ) : null;
+            })}
+          </ul>
+          <p className="text-muted-foreground mt-1 text-[10px] leading-snug">
+            посчитано по нотам последней версии канала; полный манифест — с обогащением C7 у
+            ядра
+          </p>
+        </section>
+      ) : null}
+
       <Privacy onCopy={copySummary} />
     </div>
   );
+}
+
+/**
+ * Факт канала одной строкой — словарь спеки §2; null — ноты версии не
+ * позволяют (пустая партия).
+ */
+function generationFact(
+  part: PartId,
+  suggestion: { notes: Note[]; params: Record<string, unknown> },
+): string | null {
+  const notes = suggestion.notes;
+  if (notes.length === 0) return null;
+  if (part === "chords") {
+    const motion = voiceMotion(notes);
+    const voicing = suggestion.params.voicing ?? "voiceled";
+    return motion !== null ? `движение голосов ≤ ${motion} п/т (${voicing})` : null;
+  }
+  if (part === "bass") {
+    const positions = rhythmicPositions(notes);
+    const style = suggestion.params.style ?? "basic";
+    return `${positions} ${pluralWord(positions, "ритмическая позиция", "ритмические позиции", "ритмических позиций")} (${style})`;
+  }
+  return hasDrumFill(notes)
+    ? "филл шестнадцатыми в такте (variation)"
+    : "ровная сетка без филла (basic)";
 }
 
 /** Лента версий канала (спека §2): точка на версию, последняя выделена. */
