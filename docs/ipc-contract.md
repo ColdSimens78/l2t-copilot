@@ -74,6 +74,9 @@
 | `reject_part` | `{part, version}` | `{}` |
 | `get_bus_state` | — | `BusState {tempo, key_marker, tracks[], engine: 'up'\|'waking'\|'down'}` |
 | `run_self_check` | `{bounce_path}` | `SelfCheckReport {key_match, tempo_match, lufs_delta, bands_delta, verdict}` |
+| `get_acceptance_stats` (C7, v0.3) | — | `{total, accepted, rejected, rate, per_part[]}` — из staging manifest; `manifest_ok: bool` |
+| `mix_suggest` (C8, v0.3) | `{bounce_path}` | `MixSummary {loop_lufs, mix_lufs, targets{spotify,apple,loop}, suggestions[]}` — требует эталона лупа |
+| `apply_mix` (C8, v0.3) | `{proposals[]}` (по одной карточке за вызов) | `{applied[{id, command, params, result}], failed[{id, error}]}` — откат обратной командой |
 | `export_track` | `{output_path?, target?: 'none'\|'spotify'\|'apple'}` | `ExportTrackOutput {path, seconds, lufs, peak_db, true_peak_db, target, mastering}` — рендер движком |
 
 ## Events (ядро → UI)
