@@ -36,7 +36,6 @@ import type {
   MixSnapshot,
   MixSuggestions,
   PartId,
-  RevertMixOutput,
   SelfCheckReport,
   SuggestionUpdatedEvent,
   XRayReport,
@@ -347,9 +346,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const inflight = useRef<Op[]>([]);
   const lastAttempt = useRef<{ path: string; copy: boolean } | null>(null);
   // Свежие снимки для колбэков команд — без лишних зависимостей у useCallback
-  const live = useRef({ channels, loopFile, mixApplied, abMuted });
+  const live = useRef({ channels, loopFile, abMuted });
   useEffect(() => {
-    live.current = { channels, loopFile, mixApplied, abMuted };
+    live.current = { channels, loopFile, abMuted };
   });
   const musicContext = useMemo(
     () => resolveMusicContext(busState, xray, selectedBpm),
@@ -821,25 +820,14 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     [api, refreshMixSnapshot, run],
   );
 
-  const revertSuggestion = useCallback(
-    async function revertSuggestion(id: string, label: string) {
-      const result = await run("revert_mix", label, () => api.revertMix({ suggestion_id: id }), {
-        effect: (r: RevertMixOutput) => `→ ${r.reverted.command}`,
-        retry: () => void revertSuggestion(id, label),
-      });
-      if (!result) return;
-      const entry = live.current.mixApplied.find((e) => e.card.id === id);
-      if (entry) {
-        // карточка возвращается в ПРЕДЛОЖЕНИЯ (статус «применение откатено» — v0: без пометки)
-        setMixApplied((list) => list.filter((e) => e.card.id !== id));
-        setMixSuggestions((prev) =>
-          prev ? { ...prev, suggestions: [...prev.suggestions, entry.card] } : prev,
-        );
-      }
-      await refreshMixSnapshot();
-    },
-    [api, refreshMixSnapshot, run],
-  );
+  // revert_mix в контракте v0.3 нет (v1): вызывать ядро нечем, поэтому этот
+  // путь честно объясняет это вместо мёртвого вызова. Сигнатура остаётся,
+  // пока панель зовёт её с (id, label); с появлением команды сюда вернётся вызов.
+  const revertSuggestion = useCallback(async function revertSuggestion() {
+    pushToast({
+      text: "Откат появится с revert_mix (v1) — пока верни значения руками в SoundCraft (они видны в сводке)",
+    });
+  }, [pushToast]);
 
   const toggleAb = useCallback(
     async function toggleAb(card: MixProposal) {
