@@ -880,10 +880,15 @@ impl CockpitCore {
         Ok(v)
     }
 
+    /// Граница относительного гейна (R8): apply_mix принимает proposals от
+    /// UI без разбора — граница стоит копейки и защищает движок от бешеной
+    /// дельты. Значение клампится, а не отвергается: фасад низкоуровневый.
+    pub const MIX_DELTA_DB_LIMIT: f64 = 24.0;
+
     /// **Громкость треков** (P-Mix groundwork): абсолют `db` (−144..12)
-    /// или относительный `delta_db` — ровно одно из двух. Треки — id из
-    /// `mix_snapshot`/`get_bus_state`; без `tracks` — семантика движка
-    /// (все/выделенные).
+    /// или относительный `delta_db` (кламп |дельта| ≤ 24, R8) — ровно одно
+    /// из двух. Треки — id из `mix_snapshot`/`get_bus_state`; без `tracks`
+    /// — семантика движка (все/выделенные).
     pub async fn mix_volume(
         &mut self,
         tracks: Option<&[u64]>,
@@ -901,13 +906,15 @@ impl CockpitCore {
                 self.mix_command("mix_volume", "mix.volume", mix_gain_params(tracks, "db", db))
                     .await
             }
-            (None, Some(delta_db)) => self
-                .mix_command(
+            (None, Some(delta_db)) => {
+                let delta_db = delta_db.clamp(-Self::MIX_DELTA_DB_LIMIT, Self::MIX_DELTA_DB_LIMIT);
+                self.mix_command(
                     "mix_volume",
                     "mix.volume",
                     mix_gain_params(tracks, "delta_db", delta_db),
                 )
-                .await,
+                .await
+            }
             _ => Err(CoreError::Tool {
                 tool: "mix_volume".into(),
                 message: "ровно одно из db / delta_db".into(),

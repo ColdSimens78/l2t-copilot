@@ -351,6 +351,12 @@ async fn mix_facades_echo_engine_forms_on_mock() {
         "без треков ключ tracks опущен"
     );
 
+    // R8: дельта клампится до ±24 — echo движка показывает фактическую
+    let res = core.mix_volume(None, None, Some(30.0)).await.expect("delta clamp up");
+    assert_eq!(res["echo"]["params"], json!({"delta_db": 24.0}));
+    let res = core.mix_volume(None, None, Some(-100.0)).await.expect("delta clamp down");
+    assert_eq!(res["echo"]["params"], json!({"delta_db": -24.0}));
+
     // валидация: ровно одно из db/delta_db, диапазон db, диапазон pan
     let err = core.mix_volume(None, Some(-3.0), Some(1.0)).await.unwrap_err();
     assert!(err.to_string().contains("ровно одно"), "got: {err}");
