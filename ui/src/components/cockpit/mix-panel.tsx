@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Play, RefreshCw, Undo2 } from "lucide-react";
 import type { MixProposal } from "@/types/contract";
+import { adapterMode } from "@/ipc/api";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS } from "@/lib/parts";
 import { fmt, signed } from "@/lib/format";
@@ -87,6 +88,9 @@ export function MixPanel() {
   const busy = mixAnalyzing;
   const pulsing = useDelayed(busy);
   const engineUp = hostStatus === "up";
+  // revert_mix ещё не выставлен в шелле: в окне кнопка честно выключена,
+  // в браузере мок поддерживает — поведение виджета не меняется
+  const canRevert = adapterMode === "mock";
   /** Путь для [▲ переанализ]: проверенный Self-Check файл или последний экспорт. */
   const bouncePath = selfCheckPath ?? lastExport?.path ?? null;
   const summary = mixSuggestions?.summary ?? null;
@@ -309,20 +313,30 @@ export function MixPanel() {
                     {card.target.track_name} {card.delta_display}
                   </span>
                   <span className="text-muted-foreground shrink-0 font-mono">{hhmm(at)}</span>
-                  <Button
-                    onClick={() => void revertSuggestion(card.id, `${card.target.track_name} ${card.delta_display}`)}
-                    size="xs"
-                    title="Обратная команда из сохранённого значения — не движковый undo"
-                    variant="outline"
+                  <span
+                    className="inline-flex"
+                    title={
+                      canRevert
+                        ? "Обратная команда из сохранённого значения — не движковый undo"
+                        : "revert_mix ещё не в бэкенде — значения видны в сводке и SoundCraft"
+                    }
                   >
-                    <Undo2 />
-                    Откатить
-                  </Button>
+                    <Button
+                      disabled={!canRevert}
+                      onClick={() => void revertSuggestion(card.id, `${card.target.track_name} ${card.delta_display}`)}
+                      size="xs"
+                      variant="outline"
+                    >
+                      <Undo2 />
+                      Откатить
+                    </Button>
+                  </span>
                 </li>
               ))}
             </ul>
             <p className="text-muted-foreground mt-1.5 text-[10px] leading-snug">
-              применения откатываются кнопкой до перезапуска кокпита; после — руками в SoundCraft
+              применения откатываются кнопкой до перезапуска кокпита; после — руками в
+              SoundCraft{canRevert ? "" : " · откат включится с появлением revert_mix"}
             </p>
           </section>
         ) : null}
