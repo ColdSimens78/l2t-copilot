@@ -679,7 +679,7 @@ impl CockpitCore {
         let spectral = self
             .analyzer_text(bounce_path, "spectral_features", "mix_suggest")
             .await?;
-        let (bounce_lufs, _) = ap::loudness_of(&spectral)?;
+        let (bounce_lufs, bounce_true_peak) = ap::loudness_of(&spectral)?;
         let bounce_bands = ap::bands_of(&spectral)?;
         let snapshot = self.mix_snapshot().await;
         if snapshot.get("engine") != Some(&json!("up")) {
@@ -696,28 +696,35 @@ impl CockpitCore {
             .unwrap_or(0.0);
 
         let stamp = now_ms();
-        let suggestions = plan_mix_proposals(loop_xray.lufs, bounce_lufs, mid_delta, &tracks)
-            .into_iter()
-            .enumerate()
-            .map(|(i, s)| MixProposal {
-                id: format!("mix-{stamp}-{i}"),
-                target: MixTarget { track_id: s.track_id, track_name: s.track_name },
-                kind: s.kind,
-                current: MixCurrent {
-                    volume_db: s.current_volume_db,
-                    pan: s.current_pan,
-                },
-                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
-                delta_display: s.delta_display,
-                rationale: s.rationale,
-                metrics: MixMetrics {
-                    lufs_delta: s.lufs_delta,
-                    band_delta: s.band_delta,
-                },
-                confidence: s.confidence,
-                source: "l2t-core: mix_snapshot + analyzer compare".into(),
-            })
-            .collect();
+        let suggestions = plan_mix_proposals(
+            loop_xray.lufs,
+            bounce_lufs,
+            bounce_true_peak,
+            mid_delta,
+            &tracks,
+        )
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| MixProposal {
+            id: format!("mix-{stamp}-{i}"),
+            target: MixTarget { track_id: s.track_id, track_name: s.track_name },
+            kind: s.kind,
+            current: MixCurrent {
+                volume_db: s.current_volume_db,
+                pan: s.current_pan,
+            },
+            proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
+            delta_display: s.delta_display,
+            rationale: s.rationale,
+            metrics: MixMetrics {
+                lufs_delta: s.lufs_delta,
+                band_delta: s.band_delta,
+                true_peak: s.true_peak,
+            },
+            confidence: s.confidence,
+            source: "l2t-core: mix_snapshot + analyzer compare".into(),
+        })
+        .collect();
         let mut targets = std::collections::BTreeMap::new();
         targets.insert("spotify".into(), round2(SPOTIFY_LUFS - bounce_lufs));
         targets.insert("apple".into(), round2(APPLE_LUFS - bounce_lufs));
@@ -1517,18 +1524,21 @@ struct MixSeed {
     rationale: String,
     lufs_delta: Option<f64>,
     band_delta: Option<f64>,
+    true_peak: Option<f64>,
     confidence: f64,
 }
 
 /// Эвристика v0 (детерминированная, честно скромная):
 /// 1) гейн-баланс мастера по LUFS-разнице «луп − микс» (порог 0.5 дБ),
-///    confidence = 0.5 + 0.05·|дельта|, потолок 0.75;
+///    confidence = 0.5 + 0.05·|дельта|, потолок 0.75; подъём ограничен
+///    запасом по пику (R2): гейн дальше — лимитер, в rationale честно;
 /// 2) разворот стерео — когда в центре ≥2 нет-мастер треков и mid-полоса
 ///    микса на ≥3 дБ громче лупа; кандидат — громчейший из центральных,
 ///    сторона по чётности id (детерминизм без рандома), confidence 0.5.
 fn plan_mix_proposals(
     loop_lufs: f64,
     bounce_lufs: f64,
+    bounce_true_peak: f64,
     mid_delta: f64,
     tracks: &[TrackLevel],
 ) -> Vec<MixSeed> {
@@ -1538,23 +1548,38 @@ fn plan_mix_proposals(
         && let Some(master) = tracks.iter().find(|t| t.kind == "master")
     {
         let dir = if delta > 0.0 { "тише" } else { "громче" };
-        seeds.push(MixSeed {
-            kind: MixProposalKind::GainBalance,
-            track_id: master.id,
-            track_name: master.name.clone(),
-            current_volume_db: master.volume_db,
-            current_pan: master.pan,
-            delta_db: Some(delta),
-            pan: None,
-            delta_display: format!("{delta:+.1} дБ"),
-            rationale: format!(
+        // R2: подъём ограничен запасом по пику (потолок −0.1 dBTP) —
+        // дальше нужен лимитер, не гейн; пишем это в rationale честно.
+        let headroom = PEAK_CEILING_DBFS - bounce_true_peak;
+        let mut note = String::new();
+        let mut effective = delta;
+        if delta > 0.0 && delta > headroom {
+            note = format!("запас по пику {headroom:.1} дБ — нужен лимитер, не гейн; ");
+            effective = headroom.max(0.0);
+        }
+        let effective = round2(effective);
+        if effective.abs() >= 0.05 {
+            let base = format!(
                 "микс на {:.1} дБ {dir} лупа (LUFS {bounce_lufs:.1} против {loop_lufs:.1})",
                 delta.abs()
-            ),
-            lufs_delta: Some(delta),
-            band_delta: None,
-            confidence: round2((0.5 + 0.05 * delta.abs().min(5.0)).min(0.75)),
-        });
+            );
+            let rationale = if note.is_empty() { base } else { format!("{base}; {note}") };
+            seeds.push(MixSeed {
+                kind: MixProposalKind::GainBalance,
+                track_id: master.id,
+                track_name: master.name.clone(),
+                current_volume_db: master.volume_db,
+                current_pan: master.pan,
+                delta_db: Some(effective),
+                pan: None,
+                delta_display: format!("{effective:+.1} дБ"),
+                rationale,
+                lufs_delta: Some(delta),
+                band_delta: None,
+                true_peak: Some(bounce_true_peak),
+                confidence: round2((0.5 + 0.05 * delta.abs().min(5.0)).min(0.75)),
+            });
+        }
     }
     let center: Vec<&TrackLevel> = tracks
         .iter()
@@ -1586,6 +1611,7 @@ fn plan_mix_proposals(
                 ),
                 lufs_delta: None,
                 band_delta: Some(round2(mid_delta)),
+                true_peak: None,
                 confidence: 0.5,
             });
         }
@@ -1855,21 +1881,45 @@ mod tests {
             tl(7, "Bass", "instrument", Some(-5.0), Some(0.0)),
             tl(28, "Master 1", "master", Some(0.0), None),
         ];
-        let seeds = plan_mix_proposals(-15.5, -19.37, 0.0, &tracks);
+        let seeds = plan_mix_proposals(-15.5, -19.37, -4.35, 0.0, &tracks);
         let g = seeds
             .iter()
             .find(|s| s.kind == MixProposalKind::GainBalance)
             .expect("гейн-предложение на мастере");
         assert_eq!(g.track_id, 28);
         assert_eq!(g.delta_db, Some(3.87));
-        assert!(
-            (0.5..=0.75).contains(&g.confidence),
-            "честный confidence: {}",
-            g.confidence
-        );
+        assert!((0.5..=0.75).contains(&g.confidence), "честный confidence: {}", g.confidence);
+        assert_eq!(g.true_peak, Some(-4.35));
         assert!(seeds.iter().all(|s| s.kind != MixProposalKind::PanSplit));
         // микс уже в балансе — честный no-suggestions
-        assert!(plan_mix_proposals(-15.5, -15.3, 0.0, &tracks).is_empty());
+        assert!(plan_mix_proposals(-15.5, -15.3, -4.35, 0.0, &tracks).is_empty());
+    }
+
+    /// R2: дельта больше запаса по пику режется до запаса, rationale
+    /// честно называет лимитер; при нуле запаса гейна предложение не
+    /// порождается вовсе.
+    #[test]
+    fn plan_clamps_gain_to_peak_headroom() {
+        let tracks = vec![tl(28, "Master 1", "master", Some(0.0), None)];
+        // луп −12, микс −19.37 при пике −4.35: нужно +7.37, запас 4.25
+        let seeds = plan_mix_proposals(-12.0, -19.37, -4.35, 0.0, &tracks);
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("гейн-предложение с клампом");
+        assert_eq!(g.delta_db, Some(4.25), "дельта срезана запасом пика");
+        assert!(g.rationale.contains("лимитер"), "rationale: {}", g.rationale);
+        assert_eq!(g.lufs_delta, Some(7.37), "полная дельта остаётся в метриках");
+        // запаса нет (пик на потолке) — гейна не предложить, пусто честно
+        assert!(plan_mix_proposals(-12.0, -19.37, -0.1, 0.0, &tracks).is_empty());
+        // ослабление вниз клампу не подлежит
+        let loud = plan_mix_proposals(-18.0, -15.37, -4.35, 0.0, &tracks);
+        let g = loud
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("ослабление");
+        assert_eq!(g.delta_db, Some(-2.63));
+        assert!(!g.rationale.contains("лимитер"));
     }
 
     /// v0.3: пан-разворот — громчейший из центральных (не мастер), сторона
@@ -1881,7 +1931,7 @@ mod tests {
             tl(12, "Keys", "instrument", Some(-6.0), Some(0.0)),
             tl(28, "Master 1", "master", Some(0.0), None),
         ];
-        let seeds = plan_mix_proposals(-15.5, -15.5, 3.5, &tracks);
+        let seeds = plan_mix_proposals(-15.5, -15.5, -4.35, 3.5, &tracks);
         let p = seeds
             .iter()
             .find(|s| s.kind == MixProposalKind::PanSplit)
@@ -1891,7 +1941,7 @@ mod tests {
         assert!(p.current_pan == Some(0.0));
         // скученности нет (один центральный / дельта mid мала) — пусто
         let single_center = vec![tl(7, "Bass", "instrument", Some(-3.0), Some(0.0))];
-        assert!(plan_mix_proposals(-15.5, -15.5, 5.0, &single_center).is_empty());
-        assert!(plan_mix_proposals(-15.5, -15.5, 1.0, &tracks).is_empty());
+        assert!(plan_mix_proposals(-15.5, -15.5, -4.35, 5.0, &single_center).is_empty());
+        assert!(plan_mix_proposals(-15.5, -15.5, -4.35, 1.0, &tracks).is_empty());
     }
 }

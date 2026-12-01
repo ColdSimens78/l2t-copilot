@@ -406,6 +406,9 @@ pub struct MixProposed {
 pub struct MixMetrics {
     pub lufs_delta: Option<f64>,
     pub band_delta: Option<f64>,
+    /// True peak баунса (v0.3 R2): доказательство ограничения гейна
+    /// запасом по пику.
+    pub true_peak: Option<f64>,
 }
 
 /// Предложение микса — одна карточка панели AI Mix Assistant.
@@ -742,7 +745,7 @@ mod tests {
             proposed: MixProposed { delta_db: Some(1.5), pan: None },
             delta_display: "+1.5 дБ".into(),
             rationale: "микс на 1.5 дБ тише лупа".into(),
-            metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None },
+            metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None, true_peak: Some(-4.35) },
             confidence: 0.6,
             source: "l2t-core: mix_snapshot + analyzer compare".into(),
         };
@@ -752,6 +755,7 @@ mod tests {
         assert_eq!(v["target"]["track_id"], serde_json::json!(28));
         assert_eq!(v["proposed"]["delta_db"], serde_json::json!(1.5));
         assert_eq!(v["metrics"]["lufs_delta"], serde_json::json!(1.5));
+        assert_eq!(v["metrics"]["true_peak"], serde_json::json!(-4.35));
         let back: MixProposal = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
     }
