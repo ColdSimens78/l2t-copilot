@@ -624,11 +624,12 @@ impl CockpitCore {
     // ------------------------------------------ Acceptance Rate (C7) ----
 
     /// **Статистика Acceptance Rate** (v0.3, C7): агрегаты манифеста
-    /// стейджинга. Пустой/битый манифест — нули и `rate: None`, без ошибки
+    /// стейджинга. Пустой манифест — нули и `rate: None`, без ошибки
     /// (панель показывает empty-состояние); rate — по решённым записям,
-    /// консистентно со staging::acceptance_rate.
+    /// консистентно со staging::acceptance_rate. Битый манифест отличим
+    /// от пустого: `manifest_ok: false` (R4 — error-состояние панели).
     pub fn get_acceptance_stats(&self) -> crate::contract::AcceptanceStats {
-        let records = staging::staging_read(&self.staging_dir);
+        let (records, manifest_ok) = staging::staging_read_checked(&self.staging_dir);
         let accepted = records
             .iter()
             .filter(|r| r.decision == Some(SuggestionStatus::Accepted))
@@ -672,6 +673,7 @@ impl CockpitCore {
             accepted,
             rejected,
             rate,
+            manifest_ok,
             per_part,
         }
     }

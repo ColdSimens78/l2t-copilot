@@ -17,11 +17,21 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 /// Прочитать манифест (отсутствует/битый → пустой список, не ошибка:
 /// manifest — лог, повреждение не блокирует UI — решение Собрания №1).
 pub fn staging_read(dir: &Path) -> Vec<ManifestRecord> {
+    staging_read_checked(dir).0
+}
+
+/// То же с диагностикой целостности (v0.3 R4): ok=false — файл манифеста
+/// ЕСТЬ, но не парсится (битая история: панель показывает error, а не
+/// empty). Отсутствие файла — легальное пусто, ok=true.
+pub fn staging_read_checked(dir: &Path) -> (Vec<ManifestRecord>, bool) {
     let path = dir.join(MANIFEST_FILE);
-    std::fs::read(&path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Vec<ManifestRecord>>(&b).ok())
-        .unwrap_or_default()
+    match std::fs::read(&path) {
+        Err(_) => (Vec::new(), true),
+        Ok(bytes) => match serde_json::from_slice::<Vec<ManifestRecord>>(&bytes) {
+            Ok(records) => (records, true),
+            Err(_) => (Vec::new(), false),
+        },
+    }
 }
 
 /// Записать манифест целиком (создаёт staging-dir при необходимости).
@@ -149,8 +159,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(MANIFEST_FILE), b"{broken json").unwrap();
         assert!(staging_read(&dir).is_empty());
+        // R4: но битость различима для статистики — manifest_ok: false
+        let (records, ok) = staging_read_checked(&dir);
+        assert!(records.is_empty());
+        assert!(!ok, "битый манифест не должен выглядеть как пустой");
         // лог восстанавливается перезаписью
         staging_append(&dir, &sug(1, Part::Bass)).unwrap();
         assert_eq!(staging_read(&dir).len(), 1);
+        assert!(staging_read_checked(&dir).1, "после перезаписи манифест здоров");
     }
 }

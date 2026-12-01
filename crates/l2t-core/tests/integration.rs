@@ -901,6 +901,7 @@ async fn acceptance_stats_aggregate_and_empty() {
     .unwrap();
 
     let s = core.get_acceptance_stats();
+    assert!(s.manifest_ok, "пустой манифест — легальное пусто (R4)");
     assert_eq!(s.total, 4);
     assert_eq!(s.accepted, 2);
     assert_eq!(s.rejected, 1, "R3: rejected самосогласован (decided = acc + rej)");
@@ -909,6 +910,12 @@ async fn acceptance_stats_aggregate_and_empty() {
     assert_eq!((bass.total, bass.accepted, bass.rejected), (2, 1, 0));
     let drums = s.per_part.iter().find(|p| p.part == Part::Drums).unwrap();
     assert_eq!((drums.total, drums.accepted, drums.rejected), (1, 0, 1));
+
+    // R4: битый манифест отличим от пустого — manifest_ok: false
+    std::fs::write(staging.join("manifest.json"), b"{broken").unwrap();
+    let broken_stats = core.get_acceptance_stats();
+    assert!(!broken_stats.manifest_ok, "битый манифест — error-состояние панели");
+    assert_eq!(broken_stats.total, 0);
     core.shutdown().await;
 }
 

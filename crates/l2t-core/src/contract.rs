@@ -355,16 +355,18 @@ pub struct PartStats {
     pub rejected: u64,
 }
 
-/// Агрегаты Acceptance Rate (v0.3, C7). Пустой/битый манифест — нули без
-/// ошибки (панель показывает empty-состояние). rate — по решённым записям
+/// Агрегаты Acceptance Rate (v0.3, C7). Пустой манифест — нули без ошибки
+/// (панель показывает empty-состояние). rate — по решённым записям
 /// (accepted / (accepted + rejected), консистентно со staging::acceptance_rate);
-/// `None`, когда решённых нет.
+/// `None`, когда решённых нет. `manifest_ok: false` — файл манифеста есть,
+/// но не парсится (R4: битая история — error-состояние панели, не empty).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AcceptanceStats {
     pub total: u64,
     pub accepted: u64,
     pub rejected: u64,
     pub rate: Option<f64>,
+    pub manifest_ok: bool,
     pub per_part: Vec<PartStats>,
 }
 
@@ -788,11 +790,13 @@ mod tests {
             accepted: 0,
             rejected: 1,
             rate: None,
+            manifest_ok: true,
             per_part: vec![PartStats { part: Part::Bass, total: 2, accepted: 0, rejected: 1 }],
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["total"], serde_json::json!(2));
         assert_eq!(v["rejected"], serde_json::json!(1));
+        assert_eq!(v["manifest_ok"], serde_json::json!(true), "R4");
         assert!(v["rate"].is_null());
         assert_eq!(v["per_part"][0]["part"], serde_json::json!("bass"));
         assert_eq!(v["per_part"][0]["rejected"], serde_json::json!(1));
