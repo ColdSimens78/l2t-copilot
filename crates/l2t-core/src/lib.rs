@@ -25,11 +25,13 @@ pub use config::{
     resolve_soundcraft, resolve_soundcraft_workspace, ServerConfig, SESSION_STEM,
 };
 pub use contract::{
-    AcceptResult, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, BusLog, BusState, EngineState,
-    ExportTrackInput, ExportTrackOutput, GeneratePartParams, LoudnessSource, MasteringApplied,
-    MasteringReport, MasteringVerdict, MasterTarget, Note, Part, PartVersion, RegenerateParams,
-    RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionStatus, XRayReport, APPLE_LUFS,
-    ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
+    AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
+    BusLog, BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams,
+    LoudnessSource, MasterTarget, MasteringApplied, MasteringReport, MasteringVerdict,
+    MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal, MixProposalKind,
+    MixProposed, MixSuggestInput, MixSuggestions, MixSummary, MixTarget, Note, Part, PartStats,
+    PartVersion, RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion,
+    SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 pub use error::{CoreError, CoreResult};
 pub use facade::CockpitCore;

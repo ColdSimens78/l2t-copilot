@@ -326,6 +326,146 @@ pub struct ExportTrackInput {
     pub target: Option<MasterTarget>,
 }
 
+/// Вход `apply_mix` (v0.3): предложения целиком (round-trip из mix_suggest).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ApplyMixInput {
+    #[serde(default)]
+    pub proposals: Vec<MixProposal>,
+}
+
+/// Вход `mix_suggest` (v0.3).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MixSuggestInput {
+    pub bounce_path: String,
+}
+
+// ------------------------------------------------- Acceptance (C7, v0.3) ----
+
+/// Статистика Acceptance Rate по партии (v0.3, C7).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartStats {
+    pub part: Part,
+    /// Всего suggestion-инстансов партии в манифесте.
+    pub total: u64,
+    /// Из них принятых.
+    pub accepted: u64,
+}
+
+/// Агрегаты Acceptance Rate (v0.3, C7). Пустой/битый манифест — нули без
+/// ошибки (панель показывает empty-состояние). rate — по решённым записям
+/// (accepted / (accepted + rejected), консистентно со staging::acceptance_rate);
+/// `None`, когда решённых нет.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AcceptanceStats {
+    pub total: u64,
+    pub accepted: u64,
+    pub rate: Option<f64>,
+    pub per_part: Vec<PartStats>,
+}
+
+// ------------------------------------------------------- Mix (C8, v0.3) ----
+
+/// Тип предложения микса (v0.3, C8; словарь ui-mix-assistant-v0 §2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MixProposalKind {
+    /// Гейн-баланс: громкость трека к LUFS-балансу с лупом.
+    GainBalance,
+    /// Разворот стерео: трек в центре при скученности в mid-полосе.
+    PanSplit,
+    /// Ссылка на P-Master экспорт с целью (через apply_mix не применяется).
+    MasterTarget,
+    /// Диагностика фазы (без применения).
+    PhaseCheck,
+}
+
+/// Целевой трек предложения.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixTarget {
+    pub track_id: u64,
+    pub track_name: String,
+}
+
+/// Текущие значения трека (mix_snapshot на момент анализа) — источник
+/// обратной команды при revert (v1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixCurrent {
+    pub volume_db: Option<f64>,
+    pub pan: Option<f64>,
+}
+
+/// Предлагаемое изменение — ровно одно действие (спека §0.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixProposed {
+    pub delta_db: Option<f64>,
+    pub pan: Option<f64>,
+}
+
+/// Числа-доказательства (спека §0.2: «формула из метрик», не «поверь мне»).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixMetrics {
+    pub lufs_delta: Option<f64>,
+    pub band_delta: Option<f64>,
+}
+
+/// Предложение микса — одна карточка панели AI Mix Assistant.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MixProposal {
+    /// Ядро резолвит в mix_*-вызов при apply_mix.
+    pub id: String,
+    pub target: MixTarget,
+    pub kind: MixProposalKind,
+    pub current: MixCurrent,
+    pub proposed: MixProposed,
+    /// Человекочитаемая дельта («+3.9 дБ», «центр → R 0.4»).
+    pub delta_display: String,
+    pub rationale: String,
+    pub metrics: MixMetrics,
+    /// Эвристика v0 — честно скромная (0.5..0.75).
+    pub confidence: f64,
+    pub source: String,
+}
+
+/// Сводка микса на момент mix_suggest.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixSummary {
+    pub bounce_lufs: f64,
+    pub loop_lufs: f64,
+    /// Дистанции до известных целей (дБ; больше нуля — тише цели).
+    pub targets: BTreeMap<String, f64>,
+}
+
+/// Выход mix_suggest (v0.3, C8).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixSuggestions {
+    pub summary: MixSummary,
+    pub suggestions: Vec<MixProposal>,
+}
+
+/// Применённое предложение: фактический вызов движка (инспектор шины видит
+/// то же самое).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixApplied {
+    pub id: String,
+    pub command: String,
+    pub params: Value,
+    pub result: Value,
+}
+
+/// Неудача применения одного предложения (bounded; остальные применяются).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixFailed {
+    pub id: String,
+    pub error: String,
+}
+
+/// Выход apply_mix (v0.3, C8).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MixApplyResult {
+    pub applied: Vec<MixApplied>,
+    pub failed: Vec<MixFailed>,
+}
+
 // --------------------------------------------------------------- события ----
 
 /// `bus_log` — каждый вызов шины с таймингом (для AI Dock и инспектора).
@@ -472,6 +612,24 @@ mod tests {
             serde_json::from_value(serde_json::json!({"bounce_path": "/b.wav"})).unwrap();
         assert_eq!(x.bounce_path, "/b.wav");
 
+        let x: MixSuggestInput =
+            serde_json::from_value(serde_json::json!({"bounce_path": "/b.wav"})).unwrap();
+        assert_eq!(x.bounce_path, "/b.wav");
+
+        let x: ApplyMixInput = serde_json::from_value(serde_json::json!({"proposals": [
+            {"id": "mix-1-0", "target": {"track_id": 28, "track_name": "Master 1"},
+             "kind": "gain_balance", "current": {"volume_db": 0.0, "pan": null},
+             "proposed": {"delta_db": 1.5, "pan": null}, "delta_display": "+1.5 дБ",
+             "rationale": "микс тише лупа", "metrics": {"lufs_delta": 1.5, "band_delta": null},
+             "confidence": 0.6, "source": "l2t-core"}
+        ]})).unwrap();
+        assert_eq!(x.proposals.len(), 1);
+        assert_eq!(x.proposals[0].kind, MixProposalKind::GainBalance);
+
+        // пустой apply_mix валиден (нечего применять — не ошибка)
+        let x: ApplyMixInput = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(x.proposals.is_empty());
+
         // неизвестная партия — ошибка десериализации, а не молчаливый bass
         assert!(serde_json::from_value::<PartVersion>(
             serde_json::json!({"part": "pad", "version": 1})
@@ -569,5 +727,61 @@ mod tests {
                 "measured_by": "analyzer",
             })
         );
+    }
+
+    /// v0.3 (C8): предложение микса сериализуется по словарю спеки
+    /// (ui-mix-assistant-v0 §2) и читается обратно с провода (round-trip
+    /// apply_mix).
+    #[test]
+    fn mix_proposal_serializes_like_spec_dictionary() {
+        let p = MixProposal {
+            id: "mix-1-0".into(),
+            target: MixTarget { track_id: 28, track_name: "Master 1".into() },
+            kind: MixProposalKind::GainBalance,
+            current: MixCurrent { volume_db: Some(0.0), pan: None },
+            proposed: MixProposed { delta_db: Some(1.5), pan: None },
+            delta_display: "+1.5 дБ".into(),
+            rationale: "микс на 1.5 дБ тише лупа".into(),
+            metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None },
+            confidence: 0.6,
+            source: "l2t-core: mix_snapshot + analyzer compare".into(),
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["id"], serde_json::json!("mix-1-0"));
+        assert_eq!(v["kind"], serde_json::json!("gain_balance"));
+        assert_eq!(v["target"]["track_id"], serde_json::json!(28));
+        assert_eq!(v["proposed"]["delta_db"], serde_json::json!(1.5));
+        assert_eq!(v["metrics"]["lufs_delta"], serde_json::json!(1.5));
+        let back: MixProposal = serde_json::from_value(v).unwrap();
+        assert_eq!(back, p);
+    }
+
+    /// v0.3 (C8): типы предложений на проводе — snake_case.
+    #[test]
+    fn mix_kinds_serialize_snake_case() {
+        for (kind, wire) in [
+            (MixProposalKind::GainBalance, "gain_balance"),
+            (MixProposalKind::PanSplit, "pan_split"),
+            (MixProposalKind::MasterTarget, "master_target"),
+            (MixProposalKind::PhaseCheck, "phase_check"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(wire));
+        }
+    }
+
+    /// v0.3 (C7): rate — null, когда решённых записей нет (честный
+    /// empty-state панели).
+    #[test]
+    fn acceptance_stats_rate_null_without_decisions() {
+        let s = AcceptanceStats {
+            total: 2,
+            accepted: 0,
+            rate: None,
+            per_part: vec![PartStats { part: Part::Bass, total: 2, accepted: 0 }],
+        };
+        let v = serde_json::to_value(&s).unwrap();
+        assert_eq!(v["total"], serde_json::json!(2));
+        assert!(v["rate"].is_null());
+        assert_eq!(v["per_part"][0]["part"], serde_json::json!("bass"));
     }
 }

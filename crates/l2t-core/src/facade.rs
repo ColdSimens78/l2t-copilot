@@ -21,8 +21,10 @@ use crate::bus::{BusServer, DEFAULT_CALL_TIMEOUT};
 use crate::config::{resolve_audio_analyzer, resolve_midi_gen, ServerConfig};
 use crate::contract::{
     AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState, ExportTrackOutput,
-    LoudnessSource, MasteringApplied, MasteringReport, MasteringVerdict, MasterTarget, Part,
-    SelfCheckReport, Suggestion, SuggestionStatus, XRayReport, ON_TARGET_LU, SILENCE_LUFS,
+    LoudnessSource, MasteringApplied, MasteringReport, MasteringVerdict, MasterTarget,
+    MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal, MixProposalKind,
+    MixProposed, MixSuggestions, MixSummary, MixTarget, Part, SelfCheckReport, Suggestion,
+    SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::notes;
@@ -610,6 +612,172 @@ impl CockpitCore {
             servers.push(entry);
         }
         json!({"servers": servers})
+    }
+
+    // ------------------------------------------ Acceptance Rate (C7) ----
+
+    /// **Статистика Acceptance Rate** (v0.3, C7): агрегаты манифеста
+    /// стейджинга. Пустой/битый манифест — нули и `rate: None`, без ошибки
+    /// (панель показывает empty-состояние); rate — по решённым записям,
+    /// консистентно со staging::acceptance_rate.
+    pub fn get_acceptance_stats(&self) -> crate::contract::AcceptanceStats {
+        let records = staging::staging_read(&self.staging_dir);
+        let accepted = records
+            .iter()
+            .filter(|r| r.decision == Some(SuggestionStatus::Accepted))
+            .count() as u64;
+        let decided = records.iter().filter(|r| r.decision.is_some()).count() as u64;
+        let rate = if decided == 0 {
+            None
+        } else {
+            Some(round4(accepted as f64 / decided as f64))
+        };
+        let per_part = [Part::Bass, Part::Chords, Part::Drums]
+            .into_iter()
+            .map(|part| {
+                let total = records
+                    .iter()
+                    .filter(|r| r.suggestion.part == part)
+                    .count() as u64;
+                let accepted = records
+                    .iter()
+                    .filter(|r| {
+                        r.suggestion.part == part
+                            && r.decision == Some(SuggestionStatus::Accepted)
+                    })
+                    .count() as u64;
+                crate::contract::PartStats { part, total, accepted }
+            })
+            .collect();
+        crate::contract::AcceptanceStats {
+            total: records.len() as u64,
+            accepted,
+            rate,
+            per_part,
+        }
+    }
+
+    // ------------------------------------------------ Mix Assistant (C8) ----
+
+    /// **Предложения микса** (v0.3, C8): композит штатных шагов — анализ
+    /// bounce (LUFS + полосы, БЕЗ подмены эталона Self-Check) +
+    /// `mix_snapshot` + эвристика v0 (`plan_mix_proposals`). Без эталона
+    /// лупа — bounded-ошибка (тот же контракт, что export_track/loop).
+    /// Эвристика честно скромная: confidence 0.5..0.75, человек решает.
+    pub async fn mix_suggest(&mut self, bounce_path: &Path) -> CoreResult<MixSuggestions> {
+        let loop_xray = self.last_loop_xray.clone().ok_or_else(|| CoreError::Tool {
+            tool: "mix_suggest".into(),
+            message: "нет эталона лупа — сначала analyze_loop(loop.wav)".into(),
+        })?;
+        let spectral = self
+            .analyzer_text(bounce_path, "spectral_features", "mix_suggest")
+            .await?;
+        let (bounce_lufs, _) = ap::loudness_of(&spectral)?;
+        let bounce_bands = ap::bands_of(&spectral)?;
+        let snapshot = self.mix_snapshot().await;
+        if snapshot.get("engine") != Some(&json!("up")) {
+            return Err(CoreError::Tool {
+                tool: "mix_suggest".into(),
+                message: "движок SoundCraft не подключён — снимок микса недоступен".into(),
+            });
+        }
+        let tracks = tracks_from_snapshot(&snapshot);
+        let mid_delta = bounce_bands
+            .get("mid")
+            .zip(loop_xray.bands.get("mid"))
+            .map(|(b, l)| b - l)
+            .unwrap_or(0.0);
+
+        let stamp = now_ms();
+        let suggestions = plan_mix_proposals(loop_xray.lufs, bounce_lufs, mid_delta, &tracks)
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| MixProposal {
+                id: format!("mix-{stamp}-{i}"),
+                target: MixTarget { track_id: s.track_id, track_name: s.track_name },
+                kind: s.kind,
+                current: MixCurrent {
+                    volume_db: s.current_volume_db,
+                    pan: s.current_pan,
+                },
+                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
+                delta_display: s.delta_display,
+                rationale: s.rationale,
+                metrics: MixMetrics {
+                    lufs_delta: s.lufs_delta,
+                    band_delta: s.band_delta,
+                },
+                confidence: s.confidence,
+                source: "l2t-core: mix_snapshot + analyzer compare".into(),
+            })
+            .collect();
+        let mut targets = std::collections::BTreeMap::new();
+        targets.insert("spotify".into(), round2(SPOTIFY_LUFS - bounce_lufs));
+        targets.insert("apple".into(), round2(APPLE_LUFS - bounce_lufs));
+        targets.insert("loop".into(), round2(loop_xray.lufs - bounce_lufs));
+        Ok(MixSuggestions {
+            summary: MixSummary {
+                bounce_lufs: round2(bounce_lufs),
+                loop_lufs: round2(loop_xray.lufs),
+                targets,
+            },
+            suggestions,
+        })
+    }
+
+    /// **Применить предложения** (v0.3, C8): каждое — ровно один mix_*-вызов
+    /// через фасады ядра (спека §0.5). master_target/phase_check не
+    /// применяются (первый — ссылка на P-Master экспорт); неудача одного
+    /// предложения не мешает остальным — честный {applied, failed}.
+    pub async fn apply_mix(&mut self, proposals: &[MixProposal]) -> MixApplyResult {
+        let mut out = MixApplyResult { applied: Vec::new(), failed: Vec::new() };
+        for p in proposals {
+            let attempt = match p.kind {
+                MixProposalKind::GainBalance => match p.proposed.delta_db {
+                    Some(db) => self
+                        .mix_volume(Some(&[p.target.track_id]), None, Some(db))
+                        .await
+                        .map(|result| {
+                            (
+                                "mix.volume".to_string(),
+                                json!({"tracks": [p.target.track_id], "delta_db": db}),
+                                result,
+                            )
+                        }),
+                    None => Err(bounded_apply(&p.id, "gain_balance без delta_db")),
+                },
+                MixProposalKind::PanSplit => match p.proposed.pan {
+                    Some(pan) => self
+                        .mix_pan(Some(&[p.target.track_id]), pan)
+                        .await
+                        .map(|result| {
+                            (
+                                "mix.pan".to_string(),
+                                json!({"tracks": [p.target.track_id], "pan": pan}),
+                                result,
+                            )
+                        }),
+                    None => Err(bounded_apply(&p.id, "pan_split без pan")),
+                },
+                kind => Err(bounded_apply(
+                    &p.id,
+                    &format!(
+                        "{} не применяется через apply_mix (карточка-ссылка/диагностика)",
+                        serde_json::to_value(kind).unwrap_or_default()
+                    ),
+                )),
+            };
+            match attempt {
+                Ok((command, params, result)) => out.applied.push(MixApplied {
+                    id: p.id.clone(),
+                    command,
+                    params,
+                    result,
+                }),
+                Err(e) => out.failed.push(MixFailed { id: p.id.clone(), error: e.to_string() }),
+            }
+        }
+        out
     }
 
     pub async fn health(&self) -> Value {
@@ -1289,6 +1457,146 @@ fn create_dir(dir: &Path, tool: &str) -> CoreResult<()> {
     })
 }
 
+// ------------------------------------------------- Mix Assistant (C8) ----
+
+/// Уровни одного трека из снимка (планировщику достаточно плоского вида).
+#[derive(Debug, Clone)]
+struct TrackLevel {
+    id: u64,
+    name: String,
+    kind: String,
+    volume_db: Option<f64>,
+    /// Пан в моно-семантике: первый элемент массива snapshot'а.
+    pan: Option<f64>,
+}
+
+/// Разбор проекции mix_snapshot в типы планировщика; битый элемент —
+/// пропускается (снимок движка может меняться между вызовами).
+fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
+    snapshot
+        .get("tracks")
+        .and_then(Value::as_array)
+        .map(|ts| {
+            ts.iter()
+                .filter_map(|t| {
+                    Some(TrackLevel {
+                        id: t.get("id")?.as_u64()?,
+                        name: t.get("name")?.as_str()?.to_string(),
+                        kind: t.get("kind")?.as_str()?.to_string(),
+                        volume_db: t.get("volume_db").and_then(Value::as_f64),
+                        pan: t
+                            .get("pan")
+                            .and_then(Value::as_array)
+                            .and_then(|a| a.first())
+                            .and_then(Value::as_f64),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Семя предложения — всё, кроме id (его назначает mix_suggest).
+#[derive(Debug, Clone, PartialEq)]
+struct MixSeed {
+    kind: MixProposalKind,
+    track_id: u64,
+    track_name: String,
+    current_volume_db: Option<f64>,
+    current_pan: Option<f64>,
+    delta_db: Option<f64>,
+    pan: Option<f64>,
+    delta_display: String,
+    rationale: String,
+    lufs_delta: Option<f64>,
+    band_delta: Option<f64>,
+    confidence: f64,
+}
+
+/// Эвристика v0 (детерминированная, честно скромная):
+/// 1) гейн-баланс мастера по LUFS-разнице «луп − микс» (порог 0.5 дБ),
+///    confidence = 0.5 + 0.05·|дельта|, потолок 0.75;
+/// 2) разворот стерео — когда в центре ≥2 нет-мастер треков и mid-полоса
+///    микса на ≥3 дБ громче лупа; кандидат — громчейший из центральных,
+///    сторона по чётности id (детерминизм без рандома), confidence 0.5.
+fn plan_mix_proposals(
+    loop_lufs: f64,
+    bounce_lufs: f64,
+    mid_delta: f64,
+    tracks: &[TrackLevel],
+) -> Vec<MixSeed> {
+    let mut seeds = Vec::new();
+    let delta = round2(loop_lufs - bounce_lufs);
+    if delta.abs() >= 0.5
+        && let Some(master) = tracks.iter().find(|t| t.kind == "master")
+    {
+        let dir = if delta > 0.0 { "тише" } else { "громче" };
+        seeds.push(MixSeed {
+            kind: MixProposalKind::GainBalance,
+            track_id: master.id,
+            track_name: master.name.clone(),
+            current_volume_db: master.volume_db,
+            current_pan: master.pan,
+            delta_db: Some(delta),
+            pan: None,
+            delta_display: format!("{delta:+.1} дБ"),
+            rationale: format!(
+                "микс на {:.1} дБ {dir} лупа (LUFS {bounce_lufs:.1} против {loop_lufs:.1})",
+                delta.abs()
+            ),
+            lufs_delta: Some(delta),
+            band_delta: None,
+            confidence: round2((0.5 + 0.05 * delta.abs().min(5.0)).min(0.75)),
+        });
+    }
+    let center: Vec<&TrackLevel> = tracks
+        .iter()
+        .filter(|t| t.kind != "master" && t.pan.map(|p| p.abs() < 0.05).unwrap_or(false))
+        .collect();
+    if center.len() >= 2 && mid_delta >= 3.0 {
+        let loudest = center.iter().fold(None::<&TrackLevel>, |acc, t| match acc {
+            None => Some(t),
+            Some(best) => match (best.volume_db, t.volume_db) {
+                (Some(a), Some(b)) if a < b => Some(t),
+                _ => acc,
+            },
+        });
+        if let Some(t) = loudest {
+            let pan = if t.id % 2 == 0 { 0.4 } else { -0.4 };
+            let side = if pan < 0.0 { "L" } else { "R" };
+            seeds.push(MixSeed {
+                kind: MixProposalKind::PanSplit,
+                track_id: t.id,
+                track_name: t.name.clone(),
+                current_volume_db: t.volume_db,
+                current_pan: t.pan,
+                delta_db: None,
+                pan: Some(pan),
+                delta_display: format!("центр → {side} {:.1}", pan.abs()),
+                rationale: format!(
+                    "центр скучен: {} треков без пана, Δ mid {mid_delta:+.1} дБ против лупа",
+                    center.len()
+                ),
+                lufs_delta: None,
+                band_delta: Some(round2(mid_delta)),
+                confidence: 0.5,
+            });
+        }
+    }
+    seeds
+}
+
+fn bounded_apply(id: &str, message: &str) -> CoreError {
+    CoreError::Tool {
+        tool: "apply_mix".into(),
+        message: format!("{id}: {message}"),
+    }
+}
+
+fn round4(v: f64) -> f64 {
+    (v * 10_000.0).round() / 10_000.0
+}
+
 /// Параметры mix-команды с числовым полем (`db`/`delta_db`/`pan`); ключ
 /// `tracks` опускается, когда треки не выбраны (семантика движка).
 fn mix_gain_params(tracks: Option<&[u64]>, key: &str, value: f64) -> Value {
@@ -1520,5 +1828,63 @@ mod tests {
         broken.as_object_mut().unwrap().remove("lufs");
         let err = bounce_report(&broken).unwrap_err().to_string();
         assert!(err.contains("«lufs»"), "текст: {err}");
+    }
+
+    fn tl(id: u64, name: &str, kind: &str, volume_db: Option<f64>, pan: Option<f64>) -> TrackLevel {
+        TrackLevel {
+            id,
+            name: name.into(),
+            kind: kind.into(),
+            volume_db,
+            pan,
+        }
+    }
+
+    /// v0.3: гейн-баланс на мастере по LUFS-разнице, конфиденс в честных
+    /// рамках; тихий микс (|дельта| < 0.5 дБ) — предложений нет.
+    #[test]
+    fn plan_gain_balance_on_master_by_lufs_delta() {
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-5.0), Some(0.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let seeds = plan_mix_proposals(-15.5, -19.37, 0.0, &tracks);
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("гейн-предложение на мастере");
+        assert_eq!(g.track_id, 28);
+        assert_eq!(g.delta_db, Some(3.87));
+        assert!(
+            (0.5..=0.75).contains(&g.confidence),
+            "честный confidence: {}",
+            g.confidence
+        );
+        assert!(seeds.iter().all(|s| s.kind != MixProposalKind::PanSplit));
+        // микс уже в балансе — честный no-suggestions
+        assert!(plan_mix_proposals(-15.5, -15.3, 0.0, &tracks).is_empty());
+    }
+
+    /// v0.3: пан-разворот — громчейший из центральных (не мастер), сторона
+    /// по чётности id; без скученности предложений нет.
+    #[test]
+    fn plan_pan_split_on_loudest_center_when_crowded() {
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-3.0), Some(0.0)),
+            tl(12, "Keys", "instrument", Some(-6.0), Some(0.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let seeds = plan_mix_proposals(-15.5, -15.5, 3.5, &tracks);
+        let p = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::PanSplit)
+            .expect("пан-предложение при скученности");
+        assert_eq!(p.track_id, 7, "громчейший из центральных");
+        assert_eq!(p.pan, Some(-0.4), "нечётный id — влево");
+        assert!(p.current_pan == Some(0.0));
+        // скученности нет (один центральный / дельта mid мала) — пусто
+        let single_center = vec![tl(7, "Bass", "instrument", Some(-3.0), Some(0.0))];
+        assert!(plan_mix_proposals(-15.5, -15.5, 5.0, &single_center).is_empty());
+        assert!(plan_mix_proposals(-15.5, -15.5, 1.0, &tracks).is_empty());
     }
 }

@@ -12,8 +12,8 @@ use std::time::Duration;
 use l2t_core::bus::BusServer;
 use l2t_core::config::{resolve_audio_analyzer, resolve_midi_gen, resolve_soundcraft, ServerConfig};
 use l2t_core::contract::{
-    LoudnessSource, MasteringApplied, MasteringVerdict, MasterTarget, Part, SuggestionStatus,
-    APPLE_LUFS, SPOTIFY_LUFS,
+    LoudnessSource, MasteringApplied, MasteringVerdict, MasterTarget, MixProposalKind, Part,
+    SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
 };
 use l2t_core::error::CoreError;
 use l2t_core::CockpitCore;
@@ -370,6 +370,13 @@ async fn mix_facades_echo_engine_forms_on_mock() {
     // v0.3: target "loop" без эталона X-Ray — bounded-ошибка до вызова движка
     let err = core
         .export_track(Some(&staging.join("loop-out.wav")), MasterTarget::Loop)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("нет эталона"), "got: {err}");
+
+    // v0.3 (C8): mix_suggest без эталона X-Ray — bounded-ошибка
+    let err = core
+        .mix_suggest(std::path::Path::new(&staging.join("bounce.wav")))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("нет эталона"), "got: {err}");
@@ -790,6 +797,183 @@ async fn export_track_hits_mastering_target_on_demo_session() {
         (m.applied, m.verdict),
         (MasteringApplied::Untouched, MasteringVerdict::Silent)
     );
+    core.shutdown().await;
+}
+
+
+// ------------------------------------------ Acceptance + Mix (v0.3) ----
+
+fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {
+    l2t_core::contract::Suggestion {
+        version,
+        part,
+        notes: vec![],
+        rationale: "тест статистики".into(),
+        confidence: 1.0,
+        source_tool: "midi-gen.generate_bassline".into(),
+        params: json!({"bpm": 90}),
+        status: SuggestionStatus::Generated,
+    }
+}
+
+/// C7: агрегаты манифеста; пустой манифест — нули и rate: null без ошибки.
+#[tokio::test]
+async fn acceptance_stats_aggregate_and_empty() {
+    let broken = |name| ServerConfig {
+        name,
+        command: PathBuf::from("/nonexistent/binary"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let staging = std::env::temp_dir().join("l2t-acc-stats");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).unwrap();
+    let core =
+        CockpitCore::connect_in(broken("audio-analyzer"), broken("midi-gen"), staging.clone()).await;
+
+    let s0 = core.get_acceptance_stats();
+    assert_eq!(s0.total, 0);
+    assert_eq!(s0.accepted, 0);
+    assert!(s0.rate.is_none(), "решений нет — rate честно null");
+    assert_eq!(s0.per_part.len(), 3);
+
+    // 2 accepted + 1 rejected + 1 без решения
+    l2t_core::staging::staging_append(&staging, &mk_sug(1, Part::Bass)).unwrap();
+    l2t_core::staging::staging_append(&staging, &mk_sug(1, Part::Chords)).unwrap();
+    l2t_core::staging::staging_append(&staging, &mk_sug(1, Part::Drums)).unwrap();
+    l2t_core::staging::staging_append(&staging, &mk_sug(2, Part::Bass)).unwrap();
+    l2t_core::staging::staging_log_decision(&staging, Part::Bass, 1, SuggestionStatus::Accepted)
+        .unwrap();
+    l2t_core::staging::staging_log_decision(
+        &staging,
+        Part::Chords,
+        1,
+        SuggestionStatus::Accepted,
+    )
+    .unwrap();
+    l2t_core::staging::staging_log_decision(
+        &staging,
+        Part::Drums,
+        1,
+        SuggestionStatus::Rejected,
+    )
+    .unwrap();
+
+    let s = core.get_acceptance_stats();
+    assert_eq!(s.total, 4);
+    assert_eq!(s.accepted, 2);
+    assert_eq!(s.rate, Some(0.6667), "2 из 3 решённых");
+    let bass = s.per_part.iter().find(|p| p.part == Part::Bass).unwrap();
+    assert_eq!((bass.total, bass.accepted), (2, 1));
+    let drums = s.per_part.iter().find(|p| p.part == Part::Drums).unwrap();
+    assert_eq!((drums.total, drums.accepted), (1, 0));
+    core.shutdown().await;
+}
+
+/// C8: mix_suggest (анализ bounce + снимок) → гейн-предложение мастеру,
+/// apply_mix двигает громкость мастера на дельту; master_target честно
+/// не применяется.
+#[tokio::test]
+async fn mix_suggest_and_apply_on_standalone_engine() {
+    let engine_bin = resolve_soundcraft().command;
+    let an_cfg = resolve_audio_analyzer();
+    if !engine_bin.is_file() || !an_cfg.command.is_file() {
+        eprintln!("SKIP: soundcraft-cli или audio-analyzer не найдены");
+        return;
+    }
+    let ws = tempfile_staging("mixsug");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        args: vec![
+            "mcp".into(),
+            "--demo".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(an_cfg, broken_midi, ws.join("staging")).await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+    for _ in 0..100 {
+        if !core.get_bus_state().await.tracks.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+
+    // эталон — тихий синус (−15.5 LUFS); демо тише его на ~3.9 дБ
+    let quiet = ws.join("quiet-loop.wav");
+    write_sine_wav_amp(&quiet, 6000.0);
+    let loop_ref = core.analyze_loop(&quiet).await.expect("X-Ray эталона");
+
+    let raw = ws.join("mix-raw.wav");
+    core.bounce_engine(&raw).await.expect("bounce демо");
+    let sug = core.mix_suggest(&raw).await.expect("mix_suggest");
+    assert!(
+        (sug.summary.loop_lufs - loop_ref.lufs).abs() < 0.3,
+        "loop_lufs из эталона: {}",
+        sug.summary.loop_lufs
+    );
+    assert!(
+        (sug.summary.bounce_lufs + 19.37).abs() < 0.3,
+        "bounce LUFS: {}",
+        sug.summary.bounce_lufs
+    );
+    assert!(sug.summary.targets.contains_key("loop"));
+    let gain = sug
+        .suggestions
+        .iter()
+        .find(|p| p.kind == MixProposalKind::GainBalance)
+        .expect("гейн-предложение мастеру");
+    assert_eq!(gain.target.track_name, "Master 1");
+    assert!(
+        (gain.proposed.delta_db.expect("delta_db") - 3.87).abs() < 0.3,
+        "дельта к громкости лупа: {gain:?}"
+    );
+    assert!((0.5..=0.75).contains(&gain.confidence), "честный conf");
+    let mut ids: Vec<String> = sug.suggestions.iter().map(|p| p.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), sug.suggestions.len(), "id уникальны");
+
+    // apply: громкость мастера вырастает ровно на дельту
+    let res = core.apply_mix(std::slice::from_ref(gain)).await;
+    assert!(res.failed.is_empty(), "failed: {:?}", res.failed);
+    assert_eq!(res.applied.len(), 1);
+    assert_eq!(res.applied[0].command, "mix.volume");
+    let snap = core.mix_snapshot().await;
+    let master = snap["tracks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == json!("Master 1"))
+        .unwrap();
+    let vol = master["volume_db"].as_f64().unwrap();
+    assert!(
+        (vol - gain.proposed.delta_db.unwrap()).abs() < 0.02,
+        "volume после apply: {vol}"
+    );
+
+    // master_target — карточка-ссылка: apply честно отказывает
+    let mut link = gain.clone();
+    link.id = "mix-link".into();
+    link.kind = MixProposalKind::MasterTarget;
+    let res2 = core.apply_mix(std::slice::from_ref(&link)).await;
+    assert!(res2.applied.is_empty());
+    assert_eq!(res2.failed.len(), 1);
+    assert!(res2.failed[0].error.contains("не применяется"), "{:?}", res2.failed);
     core.shutdown().await;
 }
 
