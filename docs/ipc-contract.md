@@ -201,3 +201,14 @@ Golden снят живым на обеих версиях (см. `crates/l2t-cor
   движок не подключён. Ответы движка проходят насквозь (passthrough).
 - Журнал шины пишет вызовы как `mix_volume` / `mix_pan` / `mix_mute` /
   `mix_solo` / `mix_snapshot`.
+
+
+---
+
+## Changelog контракта
+
+- **v0.3 (2026-11-24):** C7 `get_acceptance_stats` (панель Acceptance Rate,
+  спека ui-acceptance-rate-v0.md); C8 `mix_suggest` + `apply_mix` (панель
+  AI Mix Assistant, спека ui-mix-assistant-v0.md); `BusState.tempo/key_marker`
+  → nullable (engine down = полей нет); `BounceResult` — форма ответа
+  file.bounce_mix. Вердикты по зазорам: C1–C6 приняты ранее, T1 — v1.
