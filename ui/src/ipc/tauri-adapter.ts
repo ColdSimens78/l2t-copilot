@@ -3,10 +3,11 @@
  * (invoke команд ядра + listen событий). Экраны не меняются при переходе
  * на мок и обратно.
  *
- * Имена команд ядра — в точности ipc-contract v0.2.1:
+ * Имена команд ядра — в точности ipc-contract v0.3:
  * analyze_loop / generate_part / regenerate / accept_part / reject_part /
- * adopt_loop / get_bus_state / run_self_check / export_track; события —
- * bus_log / suggestion_updated / host_status (сверено с шеллом).
+ * adopt_loop / get_bus_state / run_self_check / export_track /
+ * mix_snapshot / mix_suggest / apply_mix / mix_mute / get_acceptance_stats;
+ * события — bus_log / suggestion_updated / host_status (сверено с шеллом).
  *
  * Провод: вход команды уходит одним объектом `input`, поля внутри —
  * snake_case, 1:1 с `*Input` зеркала контракта. Стороны сходятся на этой
@@ -23,7 +24,6 @@ import type {
   MixApplyResult,
   MixSnapshot,
   MixSuggestions,
-  RevertMixOutput,
   SelfCheckReport,
   Suggestion,
   SuggestionUpdatedEvent,
@@ -116,9 +116,6 @@ export const tauriAdapter: CockpitApi = {
   },
   applyMix(input) {
     return invoke<MixApplyResult>("apply_mix", { input });
-  },
-  revertMix(input) {
-    return invoke<RevertMixOutput>("revert_mix", { input });
   },
   async mixMute(input) {
     await invoke("mix_mute", { input });

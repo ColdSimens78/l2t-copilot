@@ -1,6 +1,6 @@
 /**
  * CockpitApi — ЕДИНСТВЕННЫЙ интерфейс UI↔ядро (зеркало docs/ipc-contract.md
- * v0.2.1, раздел Commands/Events). Фронт не знает ни MCP, ни транспорт:
+ * v0.3, раздел Commands/Events). Фронт не знает ни MCP, ни транспорт:
  * переключение mock ↔ Tauri — ОДНА строка в `currentAdapter` ниже.
  *
  * Правила спеки, которые живёт здесь:
@@ -32,7 +32,6 @@ import type {
   PartId,
   PartVersionInput,
   RegenerateInput,
-  RevertMixOutput,
   RunSelfCheckInput,
   SelfCheckReport,
   Suggestion,
@@ -66,15 +65,17 @@ export interface CockpitApi {
   /** v0.2.1: рендер микса движком в WAV внутри песочницы — с целью громкости или без. */
   exportTrack(input: ExportTrackInput): Promise<ExportTrackOutput>;
 
-  // ── C8 (v0.3): AI Mix Assistant — предложения баланса, применение, откат ──
+  // ── C8 (v0.3): AI Mix Assistant — предложения баланса и применение ──
+  // revert_mix в контракте v0.3 нет (v1): откат в интерфейсе отсутствует.
   /** Текущие значения микса: pull при открытии вкладки и после apply. */
   mixSnapshot(): Promise<MixSnapshot>;
   /** Предложения баланса для bounce (требует эталона Loop X-Ray). */
   mixSuggest(input: MixSuggestInput): Promise<MixSuggestions>;
-  /** ⚙-мутатор: применить карточки (по одной за вызов) — mix_*-вызовы ядра. */
+  /**
+   * ⚙-мутатор: применить карточки (по одной за вызов) — mix_*-вызовы ядра.
+   * Неудача карточки — не исключение, а строка в `failed` (как в ядре).
+   */
   applyMix(input: ApplyMixInput): Promise<MixApplyResult>;
-  /** Откат применения обратной командой; вне контракта v0.3 — бэкенд ожидается. */
-  revertMix(input: { suggestion_id: string }): Promise<RevertMixOutput>;
   /** A/B-мутька карточки: прямой mix_mute (единственный прямой вызов, §4). */
   mixMute(input: MixMuteInput): Promise<void>;
 

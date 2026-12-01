@@ -16,9 +16,10 @@
  * служебной scratch-сессией движка, когда хватает запаса по пику; иначе
  * normalize-потолок и честная дистанция в delta.
  *
- * v0.3: C8 mix-команды ассистента (mix_snapshot/mix_mute из v0.2.2 +
- * mix_suggest/apply_mix/revert_mix — предложения баланса с откатом
- * обратной командой); nullable BusState; BounceResult.
+ * v0.3: C7 get_acceptance_stats (AcceptanceStats) и C8 mix-команды
+ * ассистента (mix_snapshot/mix_mute из v0.2.2 + mix_suggest/apply_mix —
+ * предложения баланса, применение по одной карточке; revert_mix — v1, в
+ * контракте его нет); nullable BusState; BounceResult.
  */
 
 // ─── Данные ────────────────────────────────────────────────────────────────
@@ -223,19 +224,19 @@ export interface BounceResult {
   true_peak_db: number;
 }
 
-// ─── v0.3 · C8: AI Mix Assistant (ui-mix-assistant-v0; формы ef28003) ──────
+// ─── v0.3 · C8: AI Mix Assistant (ui-mix-assistant-v0; формы contract.rs) ───
 
 /**
- * Снимок микса — выход mix_snapshot: проекция session.inspect summary
- * по треку. pan приходит как массив [значение] (форма inspect) — UI
- * нормализует; null — движок значения не отдал.
+ * Снимок микса — выход mix_snapshot: проекция session.inspect summary по
+ * треку, ядро отдаёт поля движка насквозь. pan — массив формы inspect:
+ * [v] моно, [L, R] стерео; null — движок значения не отдал.
  */
 export interface MixSnapshotTrack {
   id: number;
   name: string;
   kind: string | null;
   volume_db: number | null;
-  pan: number | number[] | null;
+  pan: number[] | null;
   mute: boolean;
   solo: boolean;
 }
@@ -257,15 +258,24 @@ export interface MixProposal {
   id: string;
   target: { track_id: number; track_name: string };
   kind: MixProposalKind;
-  /** Значение из snapshot на момент анализа; для будущего отката. */
-  current: { volume_db?: number; pan?: number };
-  /** Одно действие: дБ гейна (gain) или целевой пан (pan_split). */
-  proposed: { delta_db?: number; pan?: number };
+  /**
+   * Значение из snapshot на момент анализа; для будущего отката (revert_mix,
+   * v1). На проводе оба ключа всегда есть, «нет значения» — null (serde).
+   */
+  current: { volume_db: number | null; pan: number | null };
+  /** Одно действие: дБ гейна (gain_balance) или целевой пан (pan_split); второй — null. */
+  proposed: { delta_db: number | null; pan: number | null };
   /** Готовая строка для карточки: «+1.5 дБ», «центр → L 0.4». */
   delta_display: string;
   rationale: string;
-  /** Числа-доказательства: LUFS-дельта к лупу, Δ mid-полосы. */
-  metrics: { lufs_delta?: number; band_delta?: number };
+  /**
+   * Числа-доказательства. На проводе все три ключа всегда есть,
+   * отсутствующее значение — null (serde). lufs_delta/band_delta здесь —
+   * optional: потребитель панели проверяет `!== undefined`, поэтому null
+   * живого ядра рисуется как «—» (форматтер null-безопасен); true_peak —
+   * как на проводе.
+   */
+  metrics: { lufs_delta?: number; band_delta?: number; true_peak?: number | null };
   /** 0..1 (эвристика v0: 0.5..0.75 — честно скромная). */
   confidence: number;
   source: string;
@@ -318,22 +328,30 @@ export interface MixMuteInput {
   on: boolean;
 }
 
-// ─── v0.3 · C7: Acceptance Rate (формы ef28003 — минимальное ядро) ─────────
+// ─── v0.3 · C7: Acceptance Rate (формы contract.rs — минимальное ядро) ─────
 
-/** Статистика решений партии из manifest.json. */
+/**
+ * Статистика решений партии из manifest.json. total — все записи (включая
+ * нерешённые); решённые = accepted + rejected.
+ */
 export interface PartStats {
   part: PartId;
   /** Всего suggestion-инстансов партии в манифесте. */
   total: number;
   /** Из них принятых. */
   accepted: number;
+  /** Из них отклонённых. */
+  rejected: number;
 }
 
-/** Выход get_acceptance_stats (v0.3): общая метрика + разбивка по партиям. */
+/**
+ * Выход get_acceptance_stats (v0.3): общая метрика + разбивка по партиям.
+ * rate = accepted / (accepted + rejected); null, когда решённых нет.
+ */
 export interface AcceptanceStats {
   total: number;
   accepted: number;
-  /** null, когда решений ещё не было. */
+  rejected: number;
   rate: number | null;
   per_part: PartStats[];
 }
@@ -361,20 +379,7 @@ export interface HostStatusEvent {
   engine: BusEngine;
 }
 
-// ─── UI-local (вНЕ контракта v0.3 — предложено, бэкенд ожидается) ──────────
-
-/**
- * ВНЕ контракта v0.3: откаты микса. Правило спеки (§0.4): revert = обратная
- * команда из сохранённого current, НЕ движковый undo-стек (общий с человеком).
- * Команда revert_mix в бэкенде ещё не выставлена (ef28003 покрыл только
- * suggest/apply) — окно честно покажет ошибку, мок поддерживает.
- */
-export interface RevertMixOutput {
-  reverted: {
-    command: string;
-    params: Record<string, unknown>;
-  };
-}
+// ─── UI-local (вНЕ контракта v0.3) ─────────────────────────────────────────
 
 /**
  * Запись локального manifest-лога AI Dock (мок). Ядро пишет в
