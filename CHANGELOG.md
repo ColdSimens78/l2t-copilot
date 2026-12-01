@@ -4,27 +4,48 @@
 Формат: [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 версионирование — [SemVer](https://semver.org/lang/ru/).
 
-## [Unreleased]
+## [0.2.0] — 2026-12-01
 
 ### Added
-- **Mastering Targets** — `export_track` с целью громкости (`spotify` −14 /
-  `apple` −16 LUFS): экспорт микса в WAV, повторный замер analyzer и честный
-  отчёт о дистанции до цели (`achieved_lufs`, `delta`, `verdict`); при
-  достаточном запасе по пику — точный гейн до цели через служебную
-  scratch-сессию движка (v0.2.2), иначе normalize-потолок −0.1 dBFS;
-  контракт IPC v0.2.2.
-- **Reference-matching (P-Master v0.3)** — `export_track` c `target: "loop"`:
-  гейн к громкости исходного лупа (эталон X-Ray от analyze_loop) —
-  «продолжение лупа на его уровне»; нехватка запаса — normalize-потолок
-  и честный вердикт; нет эталона — bounded-ошибка.
-- midi-gen: generate_melody (lead-партия, 3 ритм-стиля) — пентатоника лада
-  с проходящими в регистре мелодии 60..76, детерминированно, разрешение
-  в тонику; инструменты шины — 4.
+- **Кокпит: все экраны S0–S7 на живом IPC** — Loop X-Ray (конф-бары,
+  гипотеза ×2, adopt), Channel Rack (chips, версии, accept/reject),
+  призрачные ноты, Playlist (read-only проекция), Self-Check (светофор,
+  relative-key), AI Dock, Bus Inspector.
+- **Панель AI Mix Assistant** (контракт v0.3, C8): mix_snapshot-сводка без
+  фейдеров + карточки-предложения {track, param, current, suggested,
+  rationale, confidence}; apply по одной карточке; откат под флагом.
+- **Панель Acceptance Rate** (контракт v0.3, C7): «Ты оставляешь N из M»,
+  per-канал строки с лентой версий, приватность — всё локально из
+  manifest.json.
+- **Mastering Targets (P-Master)** — `export_track` с целью громкости
+  (`spotify` −14 / `apple` −16 / `loop` — громкость исходного лупа):
+  точный гейн через scratch-сессию движка при запасе по пику, иначе
+  normalize-потолок −0.1 dBFS; честный отчёт {achieved_lufs, delta, verdict}.
+- **Reference-matching** — normalize к громкости исходного лупа
+  («продолжение лупа на его уровне»); нет эталона — bounded-ошибка.
+- **melody generator** (midi-gen): lead-партия над аккордами —
+  пентатоника лада с проходящими (регистр 60..76), 3 ритм-стиля
+  (sparse/flow/syncopated), разрешение в тонику; детерминизм
+  байт-в-байт. Инструменты шины — 4.
+- **Rust-ядро v0.3 контракта**: get_acceptance_stats, mix_suggest,
+  apply_mix (serde-типы + фасады; TS-зеркало синхронно).
+
+### Changed
+- **Адаптер с авто-детектом среды**: в Tauri-окне — живое ядро, в браузере
+  — mock; «Connection refused» в дев-харнессе исчез.
+- Голос всех текстов репозитория — мейнтейнерский, без личных данных
+  (пути через HOME, автор коммитов — noreply-ник).
+
+### Fixed
+- revert-mix под флагом до появления revert_mix в Rust-ядре.
+- tauri-build: явный пустой features (релиз-встраивание фронта).
+
+## [Unreleased]
 
 ### Planned (этап 3)
-- Экраны S0–S7 на реальном IPC (адаптер tauri), панель Acceptance Rate (C7),
-  SoundCraft-клиент: adopt_loop / настоящий get_bus_state (BusState DAW-сессии),
-  Telegram-доставка (волна 1).
+- Рабочая сессия движка в окне: new_session/open_session внутри roots
+  из интерфейса (бэкенд готов, осталось прикрутить к S1).
+- Telegram-доставка — пересмотр после смены приоритетов.
 
 ## [0.1.0] — 2026-11-22
 
