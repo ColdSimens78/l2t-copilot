@@ -63,7 +63,9 @@ export type FaultKind =
   | "timeout_on_next"
   | "error_on_next"
   | "selfcheck_key_fail"
-  | "selfcheck_loud_warn";
+  | "selfcheck_loud_warn"
+  /** Битый manifest.json (R4): следующим чтением get_acceptance_stats. */
+  | "manifest_corrupt";
 
 /** Актуальная версия партии — как в ядре: одна на канал, история в manifest. */
 interface CurrentPart {
@@ -789,6 +791,25 @@ export const mockAdapter: CockpitApi & {
 
   async getAcceptanceStats() {
     await delay(60);
+    // R4: файл манифеста есть, но не парсится — нули с manifest_ok: false
+    // (панель показывает error-состояние, а не empty); сбой симулятора
+    // расходуется этим чтением
+    if (state.fault === "manifest_corrupt") {
+      state.fault = "none";
+      return {
+        total: 0,
+        accepted: 0,
+        rejected: 0,
+        rate: null,
+        manifest_ok: false,
+        per_part: (["bass", "chords", "drums"] as PartId[]).map((part) => ({
+          part,
+          total: 0,
+          accepted: 0,
+          rejected: 0,
+        })),
+      } satisfies AcceptanceStats;
+    }
     // как в ядре: total — все записи манифеста (включая нерешённые),
     // решённые = accepted + rejected, rate = принятые / решённые с четырьмя
     // знаками; в per_part все три партии
@@ -801,6 +822,7 @@ export const mockAdapter: CockpitApi & {
       accepted,
       rejected,
       rate: accepted + rejected > 0 ? Math.round((accepted / (accepted + rejected)) * 10_000) / 10_000 : null,
+      manifest_ok: true,
       per_part: (["bass", "chords", "drums"] as PartId[]).map((part) => {
         const rows = state.manifest.filter((m) => m.part === part);
         return { part, total: rows.length, accepted: count(rows, "accepted"), rejected: count(rows, "rejected") };

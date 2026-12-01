@@ -347,12 +347,15 @@ export interface PartStats {
 /**
  * Выход get_acceptance_stats (v0.3): общая метрика + разбивка по партиям.
  * rate = accepted / (accepted + rejected); null, когда решённых нет.
+ * manifest_ok: false — файл манифеста есть, но не читается (битая история —
+ * error-состояние панели, не empty; остальные поля тогда нули).
  */
 export interface AcceptanceStats {
   total: number;
   accepted: number;
   rejected: number;
   rate: number | null;
+  manifest_ok: boolean;
   per_part: PartStats[];
 }
 
