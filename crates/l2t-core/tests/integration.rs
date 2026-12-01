@@ -843,6 +843,49 @@ async fn self_check_keeps_loop_reference() {
     core.shutdown().await;
 }
 
+/// R5: bounce вне workspace анализируется по КОПИИ из staging/loops
+/// (правило №1 шины живёт в ядре; мок остаётся верным).
+#[tokio::test]
+async fn self_check_copies_outside_workspace_bounce() {
+    let an_cfg = resolve_audio_analyzer();
+    if !an_cfg.command.is_file() {
+        eprintln!("SKIP: audio-analyzer не найден");
+        return;
+    }
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let staging = tempfile_staging("r5");
+    let mut core = CockpitCore::connect_in(an_cfg, broken_midi, staging.clone()).await;
+
+    let loop_file = std::env::temp_dir().join("l2t-r5-loop.wav");
+    write_sine_wav(&loop_file);
+    core.analyze_loop(&loop_file).await.expect("эталон лупа");
+
+    // bounce вне workspace: staging живёт в /tmp (родитель = /tmp), поэтому
+    // файл кладём в /var/tmp — он не начинается с workspace-пути
+    let outside = std::path::PathBuf::from("/var/tmp/l2t-r5-outside-bounce.wav");
+    write_sine_wav(&outside);
+    let check = core.run_self_check(&outside).await.expect("self-check на копии");
+    assert_eq!(check.verdict, "ok", "тот же сигнал — тривиально ok");
+
+    // копия появилась в staging/loops, а оригинал остался на месте
+    let copies: Vec<String> = std::fs::read_dir(staging.join("loops"))
+        .expect("staging/loops существует")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        copies.iter().any(|f| f.contains("l2t-r5-outside-bounce")),
+        "копии bounce в staging/loops: {copies:?}"
+    );
+    assert!(outside.is_file(), "оригинал не перемещается");
+    core.shutdown().await;
+}
+
 // ------------------------------------------ Acceptance + Mix (v0.3) ----
 
 fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {    l2t_core::contract::Suggestion {

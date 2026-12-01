@@ -572,17 +572,54 @@ impl CockpitCore {
         }
     }
 
+    /// R5 (правило №1 шины для анализа bounce): путь вне workspace движка
+    /// копируется в `staging/loops/` (как C5 у дроп-зоны), анализируется
+    /// копия; путь внутри workspace возвращается как есть. Workspace
+    /// выводится из расположения staging (в проде staging лежит внутри
+    /// workspace — правило №1 того и требует).
+    fn bounce_for_analysis(&self, path: &Path) -> CoreResult<PathBuf> {
+        let in_workspace = self
+            .staging_dir
+            .parent()
+            .map(|ws| path.starts_with(ws))
+            .unwrap_or(false);
+        if in_workspace {
+            return Ok(path.to_path_buf());
+        }
+        self.ensure_staging()?;
+        let loops = self.staging_dir.join("loops");
+        std::fs::create_dir_all(&loops).map_err(|e| CoreError::Tool {
+            tool: "self_check".into(),
+            message: format!("не создал {}: {e}", loops.display()),
+        })?;
+        let stem = path
+            .file_name()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "bounce.wav".into());
+        let dest = loops.join(format!("{}_{}", now_ms(), stem));
+        std::fs::copy(path, &dest).map_err(|e| CoreError::Tool {
+            tool: "self_check".into(),
+            message: format!(
+                "bounce вне workspace ({}) — копия в staging не удалась: {e}",
+                path.display()
+            ),
+        })?;
+        Ok(dest)
+    }
+
     /// Контрактная команда **Self-Check** (PRD §4): сравнить баунс с
     /// последним проанализированным лупом. Relative-key equivalence —
     /// правило №7 (A minor ≡ C major); темп допускает ×2/÷2 hat-lock
     /// (урок full-track v3: hat-секта на 60 BPM детектится как 120).
+    /// Bounce вне workspace копируется в staging (R5, правило №1).
     pub async fn run_self_check(&mut self, bounce_path: &Path) -> CoreResult<SelfCheckReport> {
         let loop_xray = self.last_loop_xray.clone().ok_or_else(|| CoreError::Tool {
             tool: "run_self_check".into(),
             message: "нет эталона — сначала analyze_loop(loop.wav)".into(),
         })?;
+        let bounce_file = self.bounce_for_analysis(bounce_path)?;
         // R1: чистый анализ баунса — эталон лупа не подменяется
-        let bounce = self.analyze_report(bounce_path, "run_self_check").await?;
+        let bounce = self.analyze_report(&bounce_file, "run_self_check").await?;
         let key_match = keys::keys_match(&loop_xray.key, &bounce.key);
         let tempo_match = tempo_match(loop_xray.bpm, bounce.bpm);
         let lufs_delta = round2(bounce.lufs - loop_xray.lufs);
@@ -690,8 +727,9 @@ impl CockpitCore {
             tool: "mix_suggest".into(),
             message: "нет эталона лупа — сначала analyze_loop(loop.wav)".into(),
         })?;
+        let bounce_file = self.bounce_for_analysis(bounce_path)?;
         let spectral = self
-            .analyzer_text(bounce_path, "spectral_features", "mix_suggest")
+            .analyzer_text(&bounce_file, "spectral_features", "mix_suggest")
             .await?;
         let (bounce_lufs, bounce_true_peak) = ap::loudness_of(&spectral)?;
         let bounce_bands = ap::bands_of(&spectral)?;
