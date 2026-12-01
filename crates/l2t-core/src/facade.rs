@@ -727,12 +727,8 @@ impl CockpitCore {
             tool: "mix_suggest".into(),
             message: "нет эталона лупа — сначала analyze_loop(loop.wav)".into(),
         })?;
-        let bounce_file = self.bounce_for_analysis(bounce_path)?;
-        let spectral = self
-            .analyzer_text(&bounce_file, "spectral_features", "mix_suggest")
-            .await?;
-        let (bounce_lufs, bounce_true_peak) = ap::loudness_of(&spectral)?;
-        let bounce_bands = ap::bands_of(&spectral)?;
+        // R6: движок проверяется ДО дорогого анализа баунса — engine down
+        // отдаёт bounded-ошибку за миллисекунды, не за сотни
         let snapshot = self.mix_snapshot().await;
         if snapshot.get("engine") != Some(&json!("up")) {
             return Err(CoreError::Tool {
@@ -740,6 +736,12 @@ impl CockpitCore {
                 message: "движок SoundCraft не подключён — снимок микса недоступен".into(),
             });
         }
+        let bounce_file = self.bounce_for_analysis(bounce_path)?;
+        let spectral = self
+            .analyzer_text(&bounce_file, "spectral_features", "mix_suggest")
+            .await?;
+        let (bounce_lufs, bounce_true_peak) = ap::loudness_of(&spectral)?;
+        let bounce_bands = ap::bands_of(&spectral)?;
         let tracks = tracks_from_snapshot(&snapshot);
         let mid_delta = bounce_bands
             .get("mid")

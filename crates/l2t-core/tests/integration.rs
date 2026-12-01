@@ -886,6 +886,41 @@ async fn self_check_copies_outside_workspace_bounce() {
     core.shutdown().await;
 }
 
+/// R6: engine down — mix_suggest падает ДО анализа bounce: журнал шины
+/// не содержит analyzer-вызовов с командой mix_suggest.
+#[tokio::test]
+async fn mix_suggest_checks_engine_before_analysis() {
+    let an_cfg = resolve_audio_analyzer();
+    if !an_cfg.command.is_file() {
+        eprintln!("SKIP: audio-analyzer не найден");
+        return;
+    }
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(an_cfg, broken_midi, tempfile_staging("r6")).await;
+
+    let loop_file = std::env::temp_dir().join("l2t-r6-loop.wav");
+    write_sine_wav(&loop_file);
+    core.analyze_loop(&loop_file).await.expect("эталон лупа");
+    core.take_bus_log(); // журнал очищен — дальше только mix_suggest
+
+    let bounce = std::env::temp_dir().join("l2t-r6-bounce.wav");
+    write_sine_wav(&bounce);
+    let err = core.mix_suggest(&bounce).await.unwrap_err();
+    assert!(err.to_string().contains("движок"), "got: {err}");
+
+    let log = core.take_bus_log();
+    assert!(
+        !log.iter().any(|e| e.command == "mix_suggest"),
+        "анализатор зря вызывался до engine-чека"
+    );
+    core.shutdown().await;
+}
+
 // ------------------------------------------ Acceptance + Mix (v0.3) ----
 
 fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {    l2t_core::contract::Suggestion {
