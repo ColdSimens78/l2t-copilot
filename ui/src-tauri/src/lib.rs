@@ -337,6 +337,7 @@ fn run_e2e_once(webview: &tauri::Webview) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn home_examples_dir() -> PathBuf {
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE")) // Windows
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/l2t"))
         .join("l2t-copilot/examples")
