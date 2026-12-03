@@ -743,10 +743,11 @@ impl CockpitCore {
         let (bounce_lufs, bounce_true_peak) = ap::loudness_of(&spectral)?;
         let bounce_bands = ap::bands_of(&spectral)?;
         let tracks = tracks_from_snapshot(&snapshot);
+        // R12: энергии полос — линейные (~1e-4); разница «в дБ» = 10·log10
         let mid_delta = bounce_bands
             .get("mid")
             .zip(loop_xray.bands.get("mid"))
-            .map(|(b, l)| b - l)
+            .map(|(b, l)| band_delta_db(*b, *l))
             .unwrap_or(0.0);
 
         let stamp = now_ms();
@@ -1557,6 +1558,17 @@ fn effective_pan(arr: &[Value]) -> Option<f64> {
     }
 }
 
+/// Разница энергий полосы «в дБ» (R12): энергии линейные (~1e-4), поэтому
+/// `10·log10(bounce/reference)`; нулевая полоса с любой стороны — дельта
+/// не определена, сигнала нет (0.0).
+fn band_delta_db(bounce: f64, reference: f64) -> f64 {
+    if bounce > 0.0 && reference > 0.0 {
+        round2(10.0 * (bounce / reference).log10())
+    } else {
+        0.0
+    }
+}
+
 /// Разбор проекции mix_snapshot в типы планировщика; битый элемент —
 /// пропускается (снимок движка может меняться между вызовами).
 fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
@@ -1964,6 +1976,29 @@ mod tests {
         // громчейший из центральных — Bass (−3 дБ); id 7 нечётный → влево
         assert_eq!(p.track_id, 7);
         assert_eq!(p.pan, Some(-0.4));
+    }
+
+    /// R12: разница энергий полос «в дБ» — логарифм, не линейная разность
+    /// (полосы ~1e-4: линейная разность 9e-4 «пахнет» +900, в дБ это +9.5);
+    /// нулевая полоса с любой стороны — сигнала нет.
+    #[test]
+    fn band_delta_db_is_logarithmic() {
+        assert_eq!(band_delta_db(1e-3, 1e-4), 10.0);
+        assert_eq!(band_delta_db(1e-4, 1e-3), -10.0);
+        assert_eq!(band_delta_db(5e-4, 5e-4), 0.0);
+        assert_eq!(band_delta_db(0.0, 1e-4), 0.0, "нет энергии — сигнала нет");
+        assert_eq!(band_delta_db(1e-4, 0.0), 0.0);
+        // связка с планировщиком: малые линейные энергии дают ровную
+        // дельту +9.5 дБ — выше порога 3 дБ, pan_split срабатывает
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-3.0), Some(0.0)),
+            tl(12, "Keys", "instrument", Some(-6.0), Some(0.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let delta = band_delta_db(9.5e-4, 3.0e-4);
+        let seeds = plan_mix_proposals(-15.5, -15.5, -4.35, delta, &tracks);
+        let p = seeds.iter().find(|s| s.kind == MixProposalKind::PanSplit).expect("pan_split");
+        assert_eq!(p.band_delta, Some(9.5), "в метриках — дБ, не линейные энергии");
     }
 
     /// v0.3: гейн-баланс на мастере по LUFS-разнице, конфиденс в честных
