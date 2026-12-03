@@ -1545,6 +1545,18 @@ struct TrackLevel {
     pan: Option<f64>,
 }
 
+/// Эффективный пан из массива движка (R11): моно `[v]` — само значение;
+/// стерео `[L, R]` — середина пары, поэтому симметричный `[-1, 1]` (стерео
+/// без смещения) читается как ЦЕНТР, а не «жёстко влево» по первому
+/// элементу — иначе pan-split недостижим на стерео-треках.
+fn effective_pan(arr: &[Value]) -> Option<f64> {
+    match arr {
+        [only] => only.as_f64(),
+        [l, r, ..] => Some((l.as_f64()? + r.as_f64()?) / 2.0),
+        _ => None,
+    }
+}
+
 /// Разбор проекции mix_snapshot в типы планировщика; битый элемент —
 /// пропускается (снимок движка может меняться между вызовами).
 fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
@@ -1562,8 +1574,7 @@ fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
                         pan: t
                             .get("pan")
                             .and_then(Value::as_array)
-                            .and_then(|a| a.first())
-                            .and_then(Value::as_f64),
+                            .and_then(|a| effective_pan(a)),
                     })
                 })
                 .collect()
@@ -1932,6 +1943,27 @@ mod tests {
             volume_db,
             pan,
         }
+    }
+
+    /// R11: симметричный стерео-пан [-1, 1] — центр, а не «жёстко влево»
+    /// по первому элементу; pan_split достижим и на стерео-треках.
+    #[test]
+    fn snapshot_symmetric_stereo_pan_reads_centered() {
+        let snap = json!({"engine": "up", "tracks": [
+            {"id": 15, "name": "Pad", "kind": "audio", "volume_db": -4.0, "pan": [-1.0, 1.0]},
+            {"id": 7, "name": "Bass", "kind": "instrument", "volume_db": -3.0, "pan": [0.0]},
+        ]});
+        let tracks = tracks_from_snapshot(&snap);
+        let pad = tracks.iter().find(|t| t.id == 15).unwrap();
+        assert_eq!(pad.pan, Some(0.0), "симметричный стерео — центр");
+        let seeds = plan_mix_proposals(-15.5, -15.5, -4.35, 3.5, &tracks);
+        let p = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::PanSplit)
+            .expect("pan_split достижим на стерео-треках");
+        // громчейший из центральных — Bass (−3 дБ); id 7 нечётный → влево
+        assert_eq!(p.track_id, 7);
+        assert_eq!(p.pan, Some(-0.4));
     }
 
     /// v0.3: гейн-баланс на мастере по LUFS-разнице, конфиденс в честных
