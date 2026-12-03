@@ -1988,17 +1988,18 @@ mod tests {
         assert_eq!(band_delta_db(5e-4, 5e-4), 0.0);
         assert_eq!(band_delta_db(0.0, 1e-4), 0.0, "нет энергии — сигнала нет");
         assert_eq!(band_delta_db(1e-4, 0.0), 0.0);
-        // связка с планировщиком: малые линейные энергии дают ровную
-        // дельту +9.5 дБ — выше порога 3 дБ, pan_split срабатывает
+        // связка с планировщиком: линейные энергии 3e-3 против 3e-4 —
+        // ровно ×10 = +10 дБ, выше порога 3 дБ, pan_split срабатывает
         let tracks = vec![
             tl(7, "Bass", "instrument", Some(-3.0), Some(0.0)),
             tl(12, "Keys", "instrument", Some(-6.0), Some(0.0)),
             tl(28, "Master 1", "master", Some(0.0), None),
         ];
-        let delta = band_delta_db(9.5e-4, 3.0e-4);
+        let delta = band_delta_db(3e-3, 3e-4);
+        assert_eq!(delta, 10.0);
         let seeds = plan_mix_proposals(-15.5, -15.5, -4.35, delta, &tracks);
         let p = seeds.iter().find(|s| s.kind == MixProposalKind::PanSplit).expect("pan_split");
-        assert_eq!(p.band_delta, Some(9.5), "в метриках — дБ, не линейные энергии");
+        assert_eq!(p.band_delta, Some(10.0), "в метриках — дБ, не линейные энергии");
     }
 
     /// v0.3: гейн-баланс на мастере по LUFS-разнице, конфиденс в честных
