@@ -120,6 +120,16 @@ cd ui && pnpm install && pnpm build && cd src-tauri && pnpm tauri build
 - [`docs/oss-recon-*.md`](docs/) — исследования движков, библиотек,
   soundfont'ов, MCP-безопасности
 
+## Roadmap
+
+- ✅ **v0.2.0** — полный кокпит S0–S7 на живом IPC, панели AI Mix
+  Assistant и Acceptance Rate, melody generator, P-Master
+  reference-matching, релизные пакеты (.deb/.AppImage)
+- 🔨 **v0.3** — AI Mix Assistant: предложения баланса по метрикам
+  (анализ bounce → дельты → карточки), оп-in анонимный пинг (UUID
+  установки, версия, ОС — без email, выключается в настройках)
+- ⏳ **v1** — лицензионные ключи для закрытых Pro-фич поверх MIT-ядра
+
 ## Об авторе
 
 Проект сделан за три дня — от идеи до работающего
