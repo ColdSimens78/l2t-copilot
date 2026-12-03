@@ -34,7 +34,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-          cache-dependency-path: ui/pnpm-lock.yaml
+          cache-dependency-path: pnpm-lock.yaml
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -43,8 +43,7 @@ jobs:
           workspaces: ui/src-tauri
 
       - name: install frontend dependencies
-        run: pnpm install
-        working-directory: ui
+        run: pnpm install --frozen-lockfile
 
       - name: build cockpit (tauri)
         uses: tauri-apps/tauri-action@v0
