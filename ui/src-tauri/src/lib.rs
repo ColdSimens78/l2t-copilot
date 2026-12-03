@@ -13,10 +13,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use l2t_core::contract::{
-    AcceptResult, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, BusState, EngineState,
-    ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus, MasterTarget,
-    PartVersion, RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion,
-    SuggestionUpdated, XRayReport,
+    AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
+    BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus,
+    MasterTarget, MixApplyResult, MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
+    RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionUpdated,
+    XRayReport,
 };
 use l2t_core::CockpitCore;
 use serde_json::Value;
@@ -36,7 +37,7 @@ fn spike_report(key: String, value: String) {
 
 /// Разослать накопленный журнал шины (правило «таймаут ≠ отказ»: UI
 /// показывает ⏱ → inspect → ✓/✗, а не молчаливый ретрай).
-fn emit_bus_log(app: &AppHandle, core: &mut CockpitCore) {
+fn emit_bus_log<R: tauri::Runtime>(app: &AppHandle<R>, core: &mut CockpitCore) {
     for entry in core.take_bus_log() {
         let _ = app.emit("bus_log", entry);
     }
@@ -239,6 +240,75 @@ async fn bounce(
     Ok(result)
 }
 
+pub mod commands {
+    use super::*;
+
+// v0.3-команды шелла: Acceptance Rate (C7) + AI Mix Assistant (C8).
+// Отдельный модуль: `pub fn` + `#[tauri::command]` в корне lib.rs
+// конфликтует макро-неймспейсом (E0255), здесь — scopes разные.
+// pub — для шелл-теста (tests/commands.rs вызывает их напрямую).
+
+/// Снимок уровней микса (v0.3, C8 — сводка панели [Микс], read-only).
+#[tauri::command]
+pub async fn mix_snapshot(core: State<'_, Mutex<CockpitCore>>) -> Result<Value, String> {
+    Ok(core.lock().await.mix_snapshot().await)
+}
+
+/// Предложения микса (v0.3, C8): анализ bounce + snapshot + эвристика v0.
+#[tauri::command]
+pub async fn mix_suggest<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: MixSuggestInput,
+) -> Result<MixSuggestions, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .mix_suggest(std::path::Path::new(&input.bounce_path))
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Применить предложения микса (v0.3, C8): каждое — один mix_*-вызов.
+#[tauri::command]
+pub async fn apply_mix<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: ApplyMixInput,
+) -> Result<MixApplyResult, String> {
+    let mut core = core.lock().await;
+    let result = core.apply_mix(&input.proposals).await;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// A/B-мутька трека (панель Микс, §4: прямая команда — кнопка = команда).
+#[tauri::command]
+pub async fn mix_mute<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: MixMuteInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .mix_mute(input.tracks.as_deref(), input.on)
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Статистика Acceptance Rate (v0.3, C7) из манифеста стейджинга.
+#[tauri::command]
+pub async fn get_acceptance_stats(
+    core: State<'_, Mutex<CockpitCore>>,
+) -> Result<AcceptanceStats, String> {
+    Ok(core.lock().await.get_acceptance_stats())
+}
+
+}
+
 // ------------------------------------------------------------- e2e ------
 
 /// E2E-самопроверка «команда из webview» (этап 1, финал): после загрузки
@@ -365,7 +435,12 @@ pub fn run() {
             render_preview,
             adopt_loop,
             bounce,
-            export_track
+            export_track,
+            commands::mix_snapshot,
+            commands::mix_suggest,
+            commands::apply_mix,
+            commands::mix_mute,
+            commands::get_acceptance_stats
         ])
         .setup(|app| {
             // Поднять шину: analyzer + midi-gen + ратифицированный движок

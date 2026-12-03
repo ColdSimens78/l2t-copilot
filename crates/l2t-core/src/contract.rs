@@ -339,6 +339,15 @@ pub struct MixSuggestInput {
     pub bounce_path: String,
 }
 
+/// Вход `mix_mute` (v0.2.2, A/B-мутька панели): треки без массива — вся
+/// сессия (семантика движка).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MixMuteInput {
+    #[serde(default)]
+    pub tracks: Option<Vec<u64>>,
+    pub on: bool,
+}
+
 // ------------------------------------------------- Acceptance (C7, v0.3) ----
 
 /// Статистика Acceptance Rate по партии (v0.3, C7; R3 — rejected для
@@ -625,6 +634,12 @@ mod tests {
         let x: MixSuggestInput =
             serde_json::from_value(serde_json::json!({"bounce_path": "/b.wav"})).unwrap();
         assert_eq!(x.bounce_path, "/b.wav");
+
+        let x: MixMuteInput =
+            serde_json::from_value(serde_json::json!({"tracks": [9], "on": true})).unwrap();
+        assert_eq!((x.tracks.as_deref(), x.on), (Some(&[9u64][..]), true));
+        let x: MixMuteInput = serde_json::from_value(serde_json::json!({"on": false})).unwrap();
+        assert_eq!((x.tracks.as_deref(), x.on), (None, false), "без tracks — вся сессия");
 
         let x: ApplyMixInput = serde_json::from_value(serde_json::json!({"proposals": [
             {"id": "mix-1-0", "target": {"track_id": 28, "track_name": "Master 1"},
