@@ -1638,7 +1638,8 @@ fn plan_mix_proposals(
         let mut note = String::new();
         let mut effective = delta;
         if delta > 0.0 && delta > headroom {
-            note = format!("запас по пику {headroom:.1} дБ — нужен лимитер, не гейн; ");
+            // R13: без хвостового разделителя — rationale однострочный
+            note = format!("запас по пику {headroom:.1} дБ — нужен лимитер, не гейн");
             effective = headroom.max(0.0);
         }
         let effective = round2(effective);
@@ -2038,6 +2039,11 @@ mod tests {
             .expect("гейн-предложение с клампом");
         assert_eq!(g.delta_db, Some(4.25), "дельта срезана запасом пика");
         assert!(g.rationale.contains("лимитер"), "rationale: {}", g.rationale);
+        assert!(
+            !g.rationale.ends_with("; "),
+            "R13: rationale без хвостового разделителя: {:?}",
+            g.rationale
+        );
         assert_eq!(g.lufs_delta, Some(7.37), "полная дельта остаётся в метриках");
         // запаса нет (пик на потолке) — гейна не предложить, пусто честно
         assert!(plan_mix_proposals(-12.0, -19.37, -0.1, 0.0, &tracks).is_empty());
