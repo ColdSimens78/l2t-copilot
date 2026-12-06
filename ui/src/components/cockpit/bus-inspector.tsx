@@ -15,10 +15,10 @@ import { cn } from "@/lib/utils";
 
 type StatusFilter = BusLogEvent["status"] | "all";
 
-const STATUS: Record<BusLogEvent["status"], { glyph: string; label: string; lead: string; text: string }> = {
-  ok: { glyph: "✓", label: "успех", lead: "готово за", text: "text-success" },
-  timeout: { glyph: "⏱", label: "таймаут", lead: "нет ответа за", text: "text-warning" },
-  error: { glyph: "✗", label: "ошибка", lead: "ошибка через", text: "text-destructive" },
+const STATUS: Record<BusLogEvent["status"], { glyph: string; label: string; caption: string; text: string }> = {
+  ok: { glyph: "✓", label: "успех", caption: "готово за", text: "text-success" },
+  timeout: { glyph: "⏱", label: "таймаут", caption: "нет ответа за", text: "text-warning" },
+  error: { glyph: "✗", label: "ошибка", caption: "ошибка через", text: "text-destructive" },
 };
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString("ru-RU", { hour12: false });
@@ -134,7 +134,7 @@ export function BusInspector() {
                   </span>
                   <span
                     className={cn("shrink-0", STATUS[event.status].text)}
-                    title={`${STATUS[event.status].lead} ${took}`}
+                    title={`${STATUS[event.status].caption} ${took}`}
                   >
                     {STATUS[event.status].glyph} {took}
                   </span>
