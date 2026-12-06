@@ -24,9 +24,26 @@ try:
 except ImportError:
     ToolError = None  # SDK 1.x: FastMCP сам превращает исключения в isError-текст
 
+try:  # поведенческие hints для каталогов/хостов (OpenAI требует все 4)
+    from mcp.types import ToolAnnotations as _ToolAnnotations
+except ImportError:  # очень старый SDK без аннотаций — инструменты без hints
+    _ToolAnnotations = None
+
 from mcp_servers.midi_gen import logic as lg
 
 mcp = FastMCP("midi-gen")
+
+
+def _ann(read_only: bool, destructive: bool, idempotent: bool, open_world: bool):
+    """ToolAnnotations по семантике инструмента (None — SDK без hints)."""
+    if _ToolAnnotations is None:
+        return None
+    return _ToolAnnotations(
+        read_only_hint=read_only,
+        destructive_hint=destructive,
+        idempotent_hint=idempotent,
+        open_world_hint=open_world,
+    )
 
 
 def _bounded(fn):
@@ -50,7 +67,9 @@ TEMPO_NOTE = ("Default false — SoundCraft's file.import_midi applies an embedd
               "is the source of truth (PRD §3).")
 
 
-@mcp.tool()
+# генератор пишет .mid в workspace: не read-only, не destructive,
+# повтор с теми же аргументами даёт тот же файл (детерминизм v3)
+@mcp.tool(annotations=_ann(False, False, True, True))
 @_bounded
 def generate_bassline(bpm: int, key: str, output_path: str,
                       style: str = "basic", embed_tempo: bool = False) -> dict:
@@ -87,7 +106,9 @@ def generate_bassline(bpm: int, key: str, output_path: str,
     }
 
 
-@mcp.tool()
+# генератор пишет .mid в workspace: не read-only, не destructive,
+# повтор с теми же аргументами даёт тот же файл (детерминизм v3)
+@mcp.tool(annotations=_ann(False, False, True, True))
 @_bounded
 def generate_chord_progression(bpm: int, key: str, output_path: str,
                                bars: int = 4, embed_tempo: bool = False,
@@ -139,7 +160,9 @@ def generate_chord_progression(bpm: int, key: str, output_path: str,
     }
 
 
-@mcp.tool()
+# генератор пишет .mid в workspace: не read-only, не destructive,
+# повтор с теми же аргументами даёт тот же файл (детерминизм v3)
+@mcp.tool(annotations=_ann(False, False, True, True))
 @_bounded
 def generate_drum_pattern(bpm: int, output_path: str, style: str = "basic",
                           bars: int = 1, embed_tempo: bool = False,
@@ -183,7 +206,9 @@ def generate_drum_pattern(bpm: int, output_path: str, style: str = "basic",
     }
 
 
-@mcp.tool()
+# генератор пишет .mid в workspace: не read-only, не destructive,
+# повтор с теми же аргументами даёт тот же файл (детерминизм v3)
+@mcp.tool(annotations=_ann(False, False, True, True))
 @_bounded
 def generate_melody(bpm: int, key: str, output_path: str, bars: int = 4,
                     style: str = "flow", embed_tempo: bool = False) -> dict:

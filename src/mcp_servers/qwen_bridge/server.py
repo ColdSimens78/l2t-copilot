@@ -30,9 +30,26 @@ try:  # SDK 2.x: до клиента доносит текст только Tool
 except ImportError:  # SDK 1.x: любое исключение уже попадает в isError с текстом
     _ToolError = None  # type: ignore[assignment]
 
+try:  # поведенческие hints для каталогов/хостов (OpenAI требует все 4)
+    from mcp.types import ToolAnnotations as _ToolAnnotations
+except ImportError:  # очень старый SDK без аннотаций — инструменты без hints
+    _ToolAnnotations = None
+
 from mcp_servers.qwen_bridge import logic as brain
 
 mcp = FastMCP("qwen-brain")
+
+
+def _ann(read_only: bool, destructive: bool, idempotent: bool, open_world: bool):
+    """ToolAnnotations по семантике инструмента (None — SDK без hints)."""
+    if _ToolAnnotations is None:
+        return None
+    return _ToolAnnotations(
+        read_only_hint=read_only,
+        destructive_hint=destructive,
+        idempotent_hint=idempotent,
+        open_world_hint=open_world,
+    )
 
 _CAUGHT = (brain.ProxyError, ValueError)
 
@@ -42,7 +59,8 @@ def _bounded(exc: Exception) -> Exception:
     return _ToolError(str(exc)) if _ToolError is not None else exc
 
 
-@mcp.tool(name="brain.chat")
+# chat пишет в память сессии прокси (не idempotent) и ходит к модели
+@mcp.tool(name="brain.chat", annotations=_ann(False, False, False, True))
 def chat(prompt: str, session: str = "default", persona: str | None = None,
          max_tokens: int = 1024) -> dict:
     """Chat with the local qwen-stack brain (OpenAI-compatible memory proxy).
@@ -70,7 +88,8 @@ def chat(prompt: str, session: str = "default", persona: str | None = None,
         raise _bounded(exc) from exc
 
 
-@mcp.tool(name="brain.memory_search")
+# memory_search — чистое чтение локальной SQLite (закрытый мир)
+@mcp.tool(name="brain.memory_search", annotations=_ann(True, False, True, False))
 def memory_search(query: str, session: str | None = None) -> dict:
     """Search qwen-stack dialog memory (all sessions, or one if `session` set).
 
@@ -90,7 +109,8 @@ def memory_search(query: str, session: str | None = None) -> dict:
         raise _bounded(exc) from exc
 
 
-@mcp.tool(name="brain.forget")
+# forget стирает сессию; повтор стирает уже пустое — idempotent
+@mcp.tool(name="brain.forget", annotations=_ann(False, True, True, False))
 def forget(session: str) -> dict:
     """Clear a session's dialog memory (messages + summary). Irreversible.
 
@@ -108,7 +128,8 @@ def forget(session: str) -> dict:
         raise _bounded(exc) from exc
 
 
-@mcp.tool(name="brain.personas")
+# personas — чистое чтение списка
+@mcp.tool(name="brain.personas", annotations=_ann(True, False, True, False))
 def personas() -> dict:
     """List available brain personas (persona_*.py in the proxy).
 
@@ -121,7 +142,8 @@ def personas() -> dict:
         raise _bounded(exc) from exc
 
 
-@mcp.tool(name="brain.vision_analyze")
+# vision_analyze читает экран/файл (без мутаций), вызывает модель
+@mcp.tool(name="brain.vision_analyze", annotations=_ann(True, False, True, True))
 def vision_analyze(source: str = "screen", path: str | None = None) -> dict:
     """Describe what the brain sees: a live screenshot or an image file.
 
