@@ -57,6 +57,25 @@ export function AcceptancePanel() {
     // данных ещё не запрашивали — один кадр до ответа ядра, без спиннера (§0.3)
     return <Empty />;
   }
+  // R4: файл манифеста есть, но не читается — это error-состояние (спека §3),
+  // не empty: «битая история» и «истории нет» — разные вещи для пользователя
+  if (acceptanceStats.manifest_ok === false) {
+    return (
+      <div className="border-destructive/40 rounded-lg border p-2 text-xs" role="alert">
+        <p className="text-card-foreground mb-0.5 font-medium">
+          Статистика недоступна: manifest.json повреждён
+        </p>
+        <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+          Файл: <span className="font-mono">staging/manifest.json</span> в папке проекта.
+          Проверь его или удали staging/ — статистика начнётся заново. Остальные панели
+          работают.
+        </p>
+        <Button className="mt-1.5" onClick={() => void refreshAcceptanceStats()} size="xs" variant="outline">
+          Повторить
+        </Button>
+      </div>
+    );
+  }
   const { total, accepted, rate } = acceptanceStats;
 
   const local = PART_ORDER.map((part: PartId) => ({
