@@ -10,6 +10,7 @@ import { ChannelRack } from "@/components/cockpit/channel-rack";
 import { AiPanel } from "@/components/cockpit/ai-panel";
 import { AiDock } from "@/components/cockpit/ai-dock";
 import { ToastHost } from "@/components/cockpit/toast-host";
+import { BusInspector } from "@/components/cockpit/bus-inspector";
 import { EngineOverlay } from "@/components/cockpit/engine-overlay";
 import { DropZone } from "@/screens/s1-drop-zone";
 import { CenterStage } from "@/screens/center-stage";
@@ -30,10 +31,12 @@ function App() {
       <CockpitProvider>
         <div className="bg-background text-foreground flex h-svh flex-col gap-2 p-3">
           <TopBar />
-          <div className="grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] gap-2">
+          <div className="relative grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] gap-2">
             <ChannelRack />
             <Center />
             <AiPanel />
+            {/* S7: drawer поверх правой зоны, пока открыт */}
+            <BusInspector />
           </div>
           <AiDock />
           <ToastHost />
