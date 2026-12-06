@@ -4,6 +4,7 @@
  * сессия движка, пока она их не приняла — Loop X-Ray. «Принять всё готовое»
  * — единственная кнопка панели, меняющая DAW-сессию сразу для всех каналов.
  */
+import type { CSSProperties } from "react";
 import { Download } from "lucide-react";
 import type { PartId } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
@@ -11,6 +12,19 @@ import { PART_ORDER, describeContext } from "@/lib/parts";
 import { Button } from "@/components/ui/button";
 import { PartChannel } from "@/components/cockpit/part-channel";
 import { SourceLoopCard } from "@/components/cockpit/source-loop-card";
+
+/**
+ * Низ списка каналов тает: за краем rack'а видно, что список продолжается.
+ * Полоса прокрутки окна — накладная и сама не видна, а на стартовом размере
+ * окна три карточки + Source Loop в высоту не помещаются. Когда список
+ * короткий, маска ложится на пустой нижний запас и ничего не прячет; внизу
+ * прокрутки последний канал целиком над запасом.
+ */
+const SCROLL_FADE: CSSProperties = {
+  paddingBottom: "1.5rem",
+  WebkitMaskImage: "linear-gradient(to bottom, black calc(100% - 1.5rem), transparent)",
+  maskImage: "linear-gradient(to bottom, black calc(100% - 1.5rem), transparent)",
+};
 
 export function ChannelRack() {
   const { musicContext, rackFocusAt, acceptAllReady, channels, hostStatus } = useCockpit();
@@ -47,7 +61,10 @@ export function ChannelRack() {
           {context}
         </span>
       </header>
-      <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden">
+      <div
+        className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden"
+        style={SCROLL_FADE}
+      >
         {PART_ORDER.map((part) => (
           <PartChannel key={part} part={part} />
         ))}
