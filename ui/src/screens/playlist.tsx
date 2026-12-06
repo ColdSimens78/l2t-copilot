@@ -9,7 +9,7 @@ import { useEffect, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS, stripKeyMarker } from "@/lib/parts";
-import { fmt, plural } from "@/lib/format";
+import { fmt, plural, pluralWord } from "@/lib/format";
 import {
   SESSION_SAMPLE_RATE,
   acceptedTrackIndex,
@@ -226,9 +226,13 @@ function TrackRow({ track, span }: { track: PlaylistTrack; span: number }) {
           })
         )}
       </span>
-      <span className="text-muted-foreground w-20 shrink-0 text-right font-mono text-[10px]">
-        {plural(track.clips.length, "клип", "клипа", "клипов")}
-        {notes !== null ? ` · ${notes}` : ""}
+      <span className="text-muted-foreground flex w-20 shrink-0 flex-col items-end font-mono text-[10px] leading-none">
+        <span>{plural(track.clips.length, "клип", "клипа", "клипов")}</span>
+        {notes !== null ? (
+          <span className="mt-0.5">
+            {notes} {pluralWord(notes, "нота", "ноты", "нот")}
+          </span>
+        ) : null}
       </span>
     </li>
   );
