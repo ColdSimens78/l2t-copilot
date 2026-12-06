@@ -182,6 +182,13 @@ export interface CockpitStore {
   // шина
   hostStatus: BusState["engine"];
   busState: BusState | null;
+  /**
+   * S0: оверлей пробуждения просят показать явно (точка движка в TopBar,
+   * [Разбудить] в Playlist и в error-состоянии канала). Автопоказ при
+   * engine ≠ up — локальная логика самого оверлея.
+   */
+  engineOverlay: boolean;
+  setEngineOverlay: (open: boolean) => void;
   // S1/S2
   loopFile: { name: string; path: string } | null;
   analyzing: boolean;
@@ -337,6 +344,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   );
   const [busLog, setBusLog] = useState<BusLogEvent[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [engineOverlay, setEngineOverlay] = useState(false);
   const [dockPending, setDockPending] = useState<DockPending | null>(null);
   const [dockLine, setDockLine] = useState<DockLine | null>(null);
   const [dockBackground, setDockBackground] = useState(0);
@@ -367,10 +375,12 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       const next = await api.getBusState();
       setBusState(next);
       setHostStatus(next.engine);
+      // S0: запрос показать оверлей пробуждения отработан — движок поднялся
+      if (next.engine === "up") setEngineOverlay(false);
     } catch {
       /* шелл ещё поднимается — состояние останется прежним, host_status поправит */
     }
-  }, [api]);
+  }, [api, setEngineOverlay]);
 
   /** pull локальной статистики: открытие вкладки + после локального решения (§3). */
   const refreshAcceptanceStats = useCallback(async () => {
@@ -424,7 +434,10 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
             ? { ...prev, engine: event.engine, tempo: null, key_marker: null, session_name: null }
             : prev,
       );
-      if (event.engine === "up") void refreshBusState();
+      if (event.engine === "up") {
+        setEngineOverlay(false);
+        void refreshBusState();
+      }
     });
     void refreshBusState();
     return () => {
@@ -432,7 +445,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       un2();
       un3();
     };
-  }, [api, refreshBusState]);
+  }, [api, refreshBusState, setEngineOverlay]);
 
   /** Обёртка команды: pending-строка Dock (видна после 300 мс) + итог + toast на ошибку. */
   const run = useCallback(
@@ -892,6 +905,8 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     () => ({
       hostStatus,
       busState,
+      engineOverlay,
+      setEngineOverlay,
       loopFile,
       analyzing,
       xray,
@@ -960,7 +975,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       refreshAcceptanceStats,
     }),
     [
-      hostStatus, busState, loopFile, analyzing, xray, xrayError, dismissXrayError,
+      hostStatus, busState, engineOverlay, loopFile, analyzing, xray, xrayError, dismissXrayError,
       selectedBpm, adopting, channels, musicContext, rackFocusAt, requestRackFocus,
       selectChannelVersion, markAuditioned, checking, selfCheck, selfCheckPath,
       selfCheckError, dismissSelfCheckError, selfCheckRetry, lastExport, exporting, busLog, drawerOpen,

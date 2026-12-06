@@ -27,18 +27,37 @@ const BAR_LABEL_LIMIT = 16;
 const BEATS_PER_BAR = 4;
 
 export function PlaylistView() {
-  const { busState, hostStatus, channels, refreshBusState, requestRackFocus } = useCockpit();
+  const { busState, hostStatus, channels, refreshBusState, requestRackFocus, setEngineOverlay } =
+    useCockpit();
 
   // спека S5: открытие тумблера → get_bus_state (pull)
   useEffect(() => {
     void refreshBusState();
   }, [refreshBusState]);
 
+  // спека S5, error: «Нет данных: движок спит» + [Разбудить] → S0-оверлей;
+  // пока движок прогревается — честное ожидание вместо кнопки
   if (hostStatus !== "up" || busState?.engine !== "up") {
+    const waking = hostStatus === "waking";
     return (
       <Centered>
-        <p className="text-card-foreground text-sm">Нет данных: движок спит</p>
-        <p className="text-muted-foreground text-xs">Сессии нет — подними движок и открой Playlist снова.</p>
+        <p className="text-card-foreground flex items-center gap-2 text-sm">
+          <span
+            aria-hidden
+            className={cn("size-2 rounded-full", waking ? "bg-warning animate-pulse" : "bg-destructive")}
+          />
+          {waking ? "Движок прогревается…" : "Нет данных: движок спит"}
+        </p>
+        <p className="text-muted-foreground text-xs">
+          {waking
+            ? "Сессия появится здесь, когда движок поднимется."
+            : "Сессии нет — разбуди движок, и дорожки вернутся."}
+        </p>
+        {waking ? null : (
+          <Button onClick={() => setEngineOverlay(true)} size="sm">
+            Разбудить
+          </Button>
+        )}
       </Centered>
     );
   }

@@ -1,12 +1,14 @@
 /**
- * TopBar (спека §4): точка engine (up зелёная / waking пульс / down красная,
- * клик → S0), сессия (C6 session_name), BPM + key из get_bus_state
- * (null при спящем движке — примечание 6 контракта), транспорт — read-only
- * с подсказкой (T1: хост — движок).
+ * TopBar (спека §4): точка engine (up зелёная / waking пульс / down красная;
+ * пока движок не поднялся — кнопка, открывающая S0; когда он поднят — просто
+ * индикатор), сессия (C6 session_name), BPM + key из get_bus_state (null при
+ * спящем движке — примечание 6 контракта), транспорт — read-only с подсказкой
+ * (T1: хост — движок).
  */
 import { useState } from "react";
 import { Pause, Play, Square } from "lucide-react";
 
+import type { BusState } from "@/types/contract";
 import { adapterMode } from "@/ipc/api";
 import { stripKeyMarker } from "@/lib/parts";
 import { useCockpit } from "@/store/cockpit";
@@ -14,32 +16,51 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function TopBar() {
-  const { hostStatus, busState, setDrawerOpen, drawerOpen } = useCockpit();
-  const [transportHint, setTransportHint] = useState(false);
+const engineLabelOf = (status: BusState["engine"]) =>
+  status === "up" ? "движок" : status === "waking" ? "движок: прогрев" : "движок: спит";
 
+function EngineDot() {
+  const { hostStatus } = useCockpit();
   const dot =
     hostStatus === "up"
       ? "bg-success"
       : hostStatus === "waking"
         ? "bg-warning animate-pulse"
         : "bg-destructive";
-  const engineLabel =
-    hostStatus === "up" ? "движок" : hostStatus === "waking" ? "движок: прогрев" : "движок: спит";
+  return (
+    <>
+      <span aria-hidden className={cn("size-2.5 rounded-full", dot)} />
+      <span className="text-card-foreground">{engineLabelOf(hostStatus)}</span>
+    </>
+  );
+}
+
+export function TopBar() {
+  const { hostStatus, busState, setDrawerOpen, drawerOpen, setEngineOverlay } = useCockpit();
+  const [transportHint, setTransportHint] = useState(false);
+
+  const engineLabel = engineLabelOf(hostStatus);
   const session = busState?.session_name;
   const tempo = busState?.tempo != null ? `${Math.round(busState.tempo)} BPM` : "— BPM";
   const key = busState?.key_marker ? stripKeyMarker(busState.key_marker) : "—";
 
   return (
     <header className="bg-card flex items-center gap-3 rounded-2xl border px-3 py-2">
-      <button
-        aria-label={`${engineLabel} — открыть экран пробуждения`}
-        className="flex items-center gap-2 text-sm"
-        title={engineLabel}
-      >
-        <span aria-hidden className={cn("size-2.5 rounded-full", dot)} />
-        <span className="text-card-foreground">{engineLabel}</span>
-      </button>
+      {hostStatus === "up" ? (
+        <span className="flex items-center gap-2 text-sm" title={engineLabel}>
+          <EngineDot />
+        </span>
+      ) : (
+        <button
+          aria-label={`${engineLabel} — экран пробуждения движка`}
+          className="focus-visible:ring-ring/50 hover:bg-muted flex items-center gap-2 rounded-md text-sm outline-none focus-visible:ring-2"
+          onClick={() => setEngineOverlay(true)}
+          title="Что с движком и что работает без него"
+          type="button"
+        >
+          <EngineDot />
+        </button>
+      )}
       <span className="text-muted-foreground max-w-40 truncate font-mono text-xs" title={session ?? undefined}>
         {session ? `сессия: ${session}` : "сессия: —"}
       </span>
@@ -82,8 +103,8 @@ export function TopBar() {
             className="bg-popover text-popover-foreground border-border absolute top-full right-0 z-30 mt-1 w-64 rounded-lg border p-2 text-xs shadow-lg"
             role="status"
           >
-            Управляй транспортом в SoundCraft — хост остаётся движком
-            (предложение §3.2). Кнопки транспорта — кандидат в контракт v1 (T1).
+            Воспроизведением управляет SoundCraft: кокпит не трогает транспорт
+            сессии.
             <button
               className="text-primary ml-2 underline"
               onClick={() => setTransportHint(false)}

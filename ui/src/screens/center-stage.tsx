@@ -21,7 +21,7 @@ import { PlaylistView } from "@/screens/playlist";
 type CenterView = "layers" | "playlist";
 
 export function CenterStage() {
-  const { analyzeLoop, busState } = useCockpit();
+  const { analyzeLoop, busState, hostStatus } = useCockpit();
   const [view, setView] = useState<CenterView>("layers");
   const ref = useRef<HTMLElement>(null);
 
@@ -34,7 +34,8 @@ export function CenterStage() {
   );
   // fallback: дроп мимо всех зон окна — это новый луп
   const { dragOver, html5 } = useFileDrop(ref, onDrop, { fallback: true });
-  const trackCount = busState?.tracks?.length ?? 0;
+  // при спящем движке сессии для Playlist нет — счётчик дорожек не показываем
+  const trackCount = hostStatus === "up" ? (busState?.tracks?.length ?? 0) : 0;
 
   return (
     <section

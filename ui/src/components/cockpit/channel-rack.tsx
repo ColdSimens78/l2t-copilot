@@ -13,7 +13,8 @@ import { PartChannel } from "@/components/cockpit/part-channel";
 import { SourceLoopCard } from "@/components/cockpit/source-loop-card";
 
 export function ChannelRack() {
-  const { musicContext, rackFocusAt, acceptAllReady, channels } = useCockpit();
+  const { musicContext, rackFocusAt, acceptAllReady, channels, hostStatus } = useCockpit();
+  const engineUp = hostStatus === "up";
 
   const ready = PART_ORDER.filter((part: PartId) => {
     const last = channels[part].versions.at(-1);
@@ -54,13 +55,15 @@ export function ChannelRack() {
       </div>
       <Button
         className="mt-2 w-full"
-        disabled={ready === 0}
+        disabled={ready === 0 || !engineUp}
         onClick={() => void acceptAllReady()}
         size="sm"
         title={
           ready === 0
             ? "Нечего принимать: актуальные версии либо не созданы, либо уже решены"
-            : "По одному accept_part на каждый канал с нерешённой версией"
+            : !engineUp
+              ? "Движок спит — сначала подними его"
+              : "По одному accept_part на каждый канал с нерешённой версией"
         }
         variant="secondary"
       >

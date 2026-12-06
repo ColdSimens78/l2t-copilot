@@ -10,6 +10,7 @@ import { ChannelRack } from "@/components/cockpit/channel-rack";
 import { AiPanel } from "@/components/cockpit/ai-panel";
 import { AiDock } from "@/components/cockpit/ai-dock";
 import { ToastHost } from "@/components/cockpit/toast-host";
+import { EngineOverlay } from "@/components/cockpit/engine-overlay";
 import { DropZone } from "@/screens/s1-drop-zone";
 import { CenterStage } from "@/screens/center-stage";
 
@@ -36,6 +37,8 @@ function App() {
           </div>
           <AiDock />
           <ToastHost />
+          {/* S0: оверлей, пока движок не поднялся */}
+          <EngineOverlay />
         </div>
       </CockpitProvider>
     </ApiContext.Provider>

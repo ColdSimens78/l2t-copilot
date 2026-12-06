@@ -81,6 +81,8 @@ export function PartChannel({ part }: { part: PartId }) {
     selectChannelVersion,
     markAuditioned,
     setAiTab,
+    setEngineOverlay,
+    hostStatus,
   } = useCockpit();
   const spec = PARTS[part];
   const channel = channels[part];
@@ -129,7 +131,11 @@ export function PartChannel({ part }: { part: PartId }) {
     run: () => void regenerate(part, chips),
   };
 
-  // ✓ и ✕ — только для актуальной версии: прошлая ядром не принимается
+  // ✓ и ✕ — только для актуальной версии: прошлая ядром не принимается;
+  // ✓ к тому же требует движка (⚙-мутатор сессии) — при спящем хосте кнопка
+  // объясняет это заранее, а не ошибкой после нажатия (каталог §6)
+  const engineUp = hostStatus === "up";
+  const SLEEPING = "Движок спит — подними его, чтобы принять в сессию";
   const decision = shown?.decision;
   const isLatest = shown !== undefined && shown === latest;
   const stale = "Ядро принимает только актуальную версию — «↻» пересоздаст партию с этими чипами";
@@ -137,12 +143,14 @@ export function PartChannel({ part }: { part: PartId }) {
   const acceptedBefore = channel.versions.filter((v) => v.decision === "accepted");
   const canDecide = isLatest && !decision && !busy;
   const accept: ChannelAction = {
-    enabled: canDecide,
+    enabled: canDecide && engineUp,
     title: !isLatest
       ? stale
       : decision
         ? decided
-        : `Принять v${version} в сессию${
+        : !engineUp
+          ? SLEEPING
+          : `Принять v${version} в сессию${
             acceptedBefore.length ? " — добавит дорожку, принятые раньше останутся" : ""
           }`,
     run: () => {
@@ -236,9 +244,17 @@ export function PartChannel({ part }: { part: PartId }) {
           <p className="text-destructive">
             {errorHeadline}: <span className="break-words">{error.text}</span>
           </p>
-          <Button className="mt-1.5" onClick={() => void retryChannel(part)} size="xs" variant="outline">
-            Повторить
-          </Button>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <Button onClick={() => void retryChannel(part)} size="xs" variant="outline">
+              Повторить
+            </Button>
+            {/* accept при спящем хосте: повтор упадёт снова — ведём в S0 (каталог §6) */}
+            {error.retry.kind === "accept" && !engineUp ? (
+              <Button onClick={() => setEngineOverlay(true)} size="xs" variant="outline">
+                Разбудить движок
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
