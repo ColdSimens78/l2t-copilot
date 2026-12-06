@@ -182,7 +182,8 @@ function planMixProposals(
     let note = "";
     let effective = delta;
     if (delta > 0 && delta > headroom) {
-      note = `запас по пику ${headroom.toFixed(1)} дБ — нужен лимитер, не гейн; `;
+      // R13: без хвостового разделителя — rationale однострочный, как в ядре
+      note = `запас по пику ${headroom.toFixed(1)} дБ — нужен лимитер, не гейн`;
       effective = Math.max(headroom, 0);
     }
     effective = round2(effective);
