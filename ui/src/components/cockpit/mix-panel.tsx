@@ -33,10 +33,15 @@ const KIND_LABEL: Record<MixProposal["kind"], string> = {
 const hhmm = (ts: number) =>
   new Date(ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
 
-/** pan на проводе приходит массивом [значение] (форма inspect) — нормализуем. */
-function panValue(pan: number | number[] | null): number | null {
+/**
+ * pan на проводе — форма inspect: моно-дорожка шлёт массив [значение],
+ * стерео — [L, R]; скаляр и null тоже возможны. Стерео отображается как
+ * «стерео» — pan[0] стереопары читался бы как «L 1.0» (golden [-1, 1]).
+ */
+function panValue(pan: number | number[] | null): number | null | "stereo" {
   if (pan === null) return null;
-  return Array.isArray(pan) ? (pan[0] ?? null) : pan;
+  if (Array.isArray(pan)) return pan.length > 1 ? "stereo" : (pan[0] ?? null);
+  return pan;
 }
 
 export function MixPanel() {
@@ -184,9 +189,11 @@ export function MixPanel() {
                     <span className="text-card-foreground min-w-0 flex-1 truncate">{track.name}</span>
                     <span className="text-muted-foreground shrink-0">
                       {track.volume_db !== null ? `${signed(track.volume_db, 1)} дБ` : "— дБ"} ·{" "}
-                      {pan === null || pan === 0
-                        ? "центр"
-                        : `${pan < 0 ? "L" : "R"} ${Math.abs(pan)}`}
+                      {pan === "stereo"
+                        ? "стерео"
+                        : pan === null || pan === 0
+                          ? "центр"
+                          : `${pan < 0 ? "L" : "R"} ${Math.abs(pan)}`}
                     </span>
                   </li>
                 );
