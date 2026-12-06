@@ -65,7 +65,12 @@ export type FaultKind =
   | "selfcheck_key_fail"
   | "selfcheck_loud_warn"
   /** Битый manifest.json (R4): следующим чтением get_acceptance_stats. */
-  | "manifest_corrupt";
+  | "manifest_corrupt"
+  /**
+   * Как настоящий шелл: host_status не присылается вовсе — статус движка
+   * узнаётся только чтением get_bus_state (проверка опроса во время прогрева).
+   */
+  | "host_events_off";
 
 /** Актуальная версия партии — как в ядре: одна на канал, история в manifest. */
 interface CurrentPart {
@@ -260,6 +265,7 @@ function emitBusLog(tool: string, command: string, status: BusLogEvent["status"]
 
 function emitHost(engine: BusState["engine"]) {
   state.engine = engine;
+  if (state.fault === "host_events_off") return;
   hostHandlers.forEach((h) => h({ engine }));
 }
 
@@ -287,7 +293,8 @@ function toolOf(command: string): string {
 /** Прогон «вызова шины»: fault снимается с очереди первым же вызовом. */
 async function runCommand<T>(command: string, work: (fault: FaultKind) => Promise<T>): Promise<T> {
   const fault = state.fault;
-  state.fault = "none";
+  // host_events_off — режим, а не сбой: держится до setFault("none")
+  if (fault !== "host_events_off") state.fault = "none";
   const t0 = Date.now();
   if (fault === "timeout_on_next") {
     emitTimeoutThenInspect(command);

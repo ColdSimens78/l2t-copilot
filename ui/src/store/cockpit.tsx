@@ -167,6 +167,10 @@ function errorText(error: unknown): string {
 const basename = (path: string) => path.split("/").pop() ?? path;
 const NO_CONTEXT = "Сначала разбери луп: темп и тональность партий берутся из Loop X-Ray";
 
+/** Опрос состояния движка во время прогрева: раз в секунду, не дольше 30 проверок. */
+const WAKE_POLL_MS = 1000;
+const WAKE_POLLS = 30;
+
 // ─── Контекст ───────────────────────────────────────────────────────────────
 
 /** Вкладки AI Panel: X-Ray / Self-Check / Микс (C8) / Статистика (C7). */
@@ -446,6 +450,20 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       un3();
     };
   }, [api, refreshBusState, setEngineOverlay]);
+
+  // Шелл присылает host_status один раз при старте: переход «прогрев → поднят»
+  // некому прислать. Пока движок прогревается — проверяем сами; после
+  // WAKE_POLLS проверок ждём кнопки «Проверить снова» (S0).
+  useEffect(() => {
+    if (hostStatus !== "waking") return;
+    let polls = 0;
+    const timer = window.setInterval(() => {
+      polls += 1;
+      if (polls >= WAKE_POLLS) window.clearInterval(timer);
+      void refreshBusState();
+    }, WAKE_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [hostStatus, refreshBusState]);
 
   /** Обёртка команды: pending-строка Dock (видна после 300 мс) + итог + toast на ошибку. */
   const run = useCallback(
