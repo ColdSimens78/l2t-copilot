@@ -792,10 +792,11 @@ export const mockAdapter: CockpitApi & {
   async getAcceptanceStats() {
     await delay(60);
     // R4: файл манифеста есть, но не парсится — нули с manifest_ok: false
-    // (панель показывает error-состояние, а не empty); сбой симулятора
-    // расходуется этим чтением
+    // (панель показывает error-состояние, а не empty). Фолт «залипает»:
+    // реальное ядро отвечает manifest_ok: false на КАЖДОЕ чтение, пока файл
+    // не починен, — и StrictMode-двойной pull дев-харнесса не съедает сбой.
+    // Снять: window.__l2tMock.setFault("none").
     if (state.fault === "manifest_corrupt") {
-      state.fault = "none";
       return {
         total: 0,
         accepted: 0,
