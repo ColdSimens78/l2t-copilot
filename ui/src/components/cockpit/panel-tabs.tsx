@@ -52,7 +52,9 @@ export function PanelTabs<ID extends string>({
             aria-controls={`${idPrefix}-${tab.id}`}
             aria-selected={selected}
             className={cn(
-              "flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors outline-none",
+              // flex-auto, не flex-1: вкладка не уже своего текста — на стартовом
+              // размере окна «Self-Check»/«Статистика» иначе обрезались многоточием
+              "flex min-w-0 flex-auto items-center justify-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors outline-none",
               "focus-visible:ring-ring/50 focus-visible:ring-2",
               selected
                 ? "bg-card text-card-foreground shadow-sm"

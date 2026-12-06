@@ -8,7 +8,7 @@
  * Панель ничего не чинит сама: показывает, что разошлось, и ведёт к
  * кандидатам на перегенерацию. Эталон — последний разобранный луп.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Download, MoveRight, Save } from "lucide-react";
 import type { MasterTarget } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
@@ -38,21 +38,35 @@ import { cn } from "@/lib/utils";
 
 const AUDIO_FILE = /\.(wav|flac|aiff?|aif|mp3|ogg)$/i;
 const CHECK_ROWS = ["Тональность", "Темп", "Громкость", "Полосы"];
-const TARGET_OPTIONS: { value: MasterTarget; label: string; title: string }[] = [
-  { value: "none", label: "без цели", title: "Рендер как есть" },
+
+/**
+ * Имя цели двумя строками — имя и уровень: «Spotify −14» в одну строку не
+ * влезает в панель стартового размера и обрезалось до «Spotif…» без числа.
+ */
+function TargetLabel({ name, level }: { name: string; level: string }) {
+  return (
+    <span className="flex flex-col leading-tight">
+      <span>{name}</span>
+      <span className="text-muted-foreground text-[10px]">{level}</span>
+    </span>
+  );
+}
+
+const TARGET_OPTIONS: { value: MasterTarget; label: ReactNode; title: string }[] = [
+  { value: "none", label: <TargetLabel level="как есть" name="без цели" />, title: "Рендер как есть" },
   {
     value: "spotify",
-    label: "Spotify −14",
+    label: <TargetLabel level="−14 LUFS" name="Spotify" />,
     title: "Точный гейн до −14 LUFS; если пикового запаса не хватает — normalize-потолок −0.1 dBFS",
   },
   {
     value: "apple",
-    label: "Apple −16",
+    label: <TargetLabel level="−16 LUFS" name="Apple" />,
     title: "Точный гейн до −16 LUFS; если пикового запаса не хватает — normalize-потолок −0.1 dBFS",
   },
   {
     value: "loop",
-    label: "как луп",
+    label: <TargetLabel level="по X-Ray" name="как луп" />,
     title: "Reference-matching: громкость исходного лупа — цель ядро возьмёт из эталона Loop X-Ray",
   },
 ];
@@ -140,7 +154,8 @@ export function SelfCheckPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* pr-1.5: полоса прокрутки окна — накладная, без запаса она лежит на правых значениях */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1.5">
         {busy ? (
           <div className={cn("flex flex-1 flex-col", pulsing && "animate-pulse motion-reduce:animate-none")}>
             <PanelSkeleton
@@ -256,23 +271,7 @@ export function SelfCheckPanel() {
               </section>
             ) : null}
 
-            <section>
-              <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
-                Полосы · что добавили слои
-              </h3>
-              {Object.keys(report.bands_delta).length === 0 ? (
-                <p className="text-muted-foreground mt-1 text-xs">Отчёт без полос</p>
-              ) : bandsFlat(deltas) ? (
-                <p className="text-muted-foreground mt-1 text-xs leading-snug">
-                  Дельты полос равны нулю: прироста нет либо он меньше точности отчёта
-                </p>
-              ) : (
-                <div className="mt-1.5">
-                  <BandDeltaBars deltas={deltas} label="Прирост полос микса относительно лупа" />
-                </div>
-              )}
-            </section>
-
+            {/* «Что делать» — над деталями: на стартальном размере окна блок с кнопками фикса виден без прокрутки */}
             {clash || (loud && offTarget) ? (
               <section aria-label="Что делать" className="bg-muted/40 flex flex-col gap-1.5 rounded-lg p-2 text-xs">
                 {clash ? (
@@ -313,13 +312,14 @@ export function SelfCheckPanel() {
                     <p className="text-card-foreground font-medium">Громкость</p>
                     <p className="text-muted-foreground text-[11px] leading-snug">
                       До Spotify −14: {signed(platformGap(mix, "spotify"))} dB — экспорт с целью
-                      нормализует файл по пику.
+                      доведёт громкость до неё точным гейном; не хватит запаса по
+                      пику — отчёт покажет остаток.
                     </p>
                     {canExport ? (
                       <div>
                         <span
                           className="inline-flex"
-                          title="Движок нормализует по пику до −0.1 dBFS; до цели LUFS может не хватить — отчёт покажет остаток"
+                          title="Точный гейн до −14 LUFS служебной сессией движка; не хватит запаса по пику — normalize-потолок −0.1 dBFS, отчёт покажет остаток"
                         >
                           <Button onClick={() => void exportAndCheck("spotify")} size="xs" variant="outline">
                             Экспорт под Spotify −14
@@ -331,6 +331,24 @@ export function SelfCheckPanel() {
                 ) : null}
               </section>
             ) : null}
+
+            <section>
+              <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
+                Полосы · что добавили слои
+              </h3>
+              {Object.keys(report.bands_delta).length === 0 ? (
+                <p className="text-muted-foreground mt-1 text-xs">Отчёт без полос</p>
+              ) : bandsFlat(deltas) ? (
+                <p className="text-muted-foreground mt-1 text-xs leading-snug">
+                  Дельты полос равны нулю: прироста нет либо он меньше точности отчёта
+                </p>
+              ) : (
+                <div className="mt-1.5">
+                  <BandDeltaBars deltas={deltas} label="Прирост полос микса относительно лупа" />
+                </div>
+              )}
+            </section>
+
           </div>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
@@ -369,14 +387,16 @@ export function SelfCheckPanel() {
         />
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex min-w-0 flex-1" title={exportTitle}>
+            {/* «Сделать bounce и проверить» в панель стартового размера не влезало рядом с Save WAV */}
             <Button
               className="w-full justify-center"
               disabled={!canExport || busy}
               onClick={() => void exportAndCheck(target)}
               size="sm"
+              title="Рендер сессии движком в WAV и проверка файла"
             >
               <Download />
-              Сделать bounce и проверить
+              Bounce и проверить
             </Button>
           </span>
           <span

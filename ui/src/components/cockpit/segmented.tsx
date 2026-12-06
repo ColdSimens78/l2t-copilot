@@ -35,7 +35,7 @@ export function Segmented<T>({
           <button
             aria-checked={checked}
             className={cn(
-              "min-w-0 flex-1 truncate rounded-md px-2 py-1 font-mono text-xs transition-colors outline-none",
+              "min-w-0 flex-1 truncate rounded-md px-2 py-1 text-center font-mono text-xs transition-colors outline-none",
               "focus-visible:ring-ring/50 focus-visible:ring-2",
               checked
                 ? "bg-card text-card-foreground shadow-sm"

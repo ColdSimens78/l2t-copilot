@@ -37,7 +37,7 @@ const SPOTIFY_LABEL = "Spotify −14";
 
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="py-2">
+    <section className="py-1.5">
       <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">{title}</h3>
       {children}
     </section>
@@ -154,7 +154,7 @@ export function XRayPanel() {
       <>
         {note}
         <p className="text-warning text-[11px] leading-snug">
-          Темп определён на {pct(xray.bpm_confidence)} — перед применением сверь на слух.
+          Темп определён на {pct(xray.bpm_confidence)} — сверь на слух
         </p>
       </>
     );
@@ -170,7 +170,8 @@ export function XRayPanel() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      {/* pr-1.5: полоса прокрутки окна — накладная, без запаса она лежит на правых значениях */}
+      <div className="min-h-0 flex-1 overflow-y-auto pr-1.5">
         {errorStrip}
         <p
           className="text-muted-foreground truncate font-mono text-[11px]"
@@ -191,7 +192,7 @@ export function XRayPanel() {
           </div>
           {xray.bpm_alt !== null ? (
             <Segmented
-              className="mt-2"
+              className="mt-1"
               label="Гипотеза темпа"
               onChange={(bpm) => selectBpm(bpm === xray.bpm ? null : bpm)}
               options={[
@@ -221,7 +222,7 @@ export function XRayPanel() {
           </div>
           {xray.key_relative ? (
             <Badge
-              className="mt-1.5 gap-1 font-normal"
+              className="mt-1 gap-1 font-normal"
               title="Параллельная тональность: те же ноты, другой центр — Self-Check засчитывает обе"
               variant="outline"
             >
@@ -253,7 +254,7 @@ export function XRayPanel() {
         </Row>
 
         <Row title="Спектр">
-          <div className="mt-2">
+          <div className="mt-1">
             <BandBars bars={bars} label="Спектр лупа по полосам" />
           </div>
         </Row>
@@ -269,7 +270,7 @@ export function XRayPanel() {
               </div>
               <div
                 aria-hidden
-                className="bg-foreground/15 mt-1.5 h-1 overflow-hidden rounded-full"
+                className="bg-foreground/15 mt-1 h-1 overflow-hidden rounded-full"
               >
                 <div
                   className="bg-foreground/60 h-full rounded-full"
