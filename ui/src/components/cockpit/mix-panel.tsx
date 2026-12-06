@@ -112,8 +112,10 @@ export function MixPanel() {
 
   const metricLine = (card: MixProposal) => {
     const parts: string[] = [];
-    if (card.metrics.lufs_delta !== undefined) parts.push(`LUFS Δ ${signed(card.metrics.lufs_delta, 1)}`);
-    if (card.metrics.band_delta !== undefined) parts.push(`Δ mid ${signed(card.metrics.band_delta, 1)} дБ`);
+    // ядро шлёт явные null для отсутствующих значений — != null ловит и null,
+    // и undefined (мок), но НЕ нулевую дельту 0
+    if (card.metrics.lufs_delta != null) parts.push(`LUFS Δ ${signed(card.metrics.lufs_delta, 1)}`);
+    if (card.metrics.band_delta != null) parts.push(`Δ mid ${signed(card.metrics.band_delta, 1)} дБ`);
     return parts.join(" · ");
   };
 
