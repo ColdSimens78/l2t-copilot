@@ -10,17 +10,21 @@ import { X } from "lucide-react";
 import type { BusLogEvent } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { Button } from "@/components/ui/button";
+import { fmt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = BusLogEvent["status"] | "all";
 
-const STATUS: Record<BusLogEvent["status"], { glyph: string; label: string; text: string }> = {
-  ok: { glyph: "✓", label: "успех", text: "text-success" },
-  timeout: { glyph: "⏱", label: "таймаут", text: "text-warning" },
-  error: { glyph: "✗", label: "ошибка", text: "text-destructive" },
+const STATUS: Record<BusLogEvent["status"], { glyph: string; label: string; lead: string; text: string }> = {
+  ok: { glyph: "✓", label: "успех", lead: "готово за", text: "text-success" },
+  timeout: { glyph: "⏱", label: "таймаут", lead: "нет ответа за", text: "text-warning" },
+  error: { glyph: "✗", label: "ошибка", lead: "ошибка через", text: "text-destructive" },
 };
 
 const time = (ts: number) => new Date(ts).toLocaleTimeString("ru-RU", { hour12: false });
+
+/** «120 мс», «1.5 с», «30 с»: долгие ожидания читаются в секундах. */
+const duration = (ms: number) => (ms < 10_000 ? `${fmt(ms, 0)} мс` : `${fmt(ms / 1000)} с`);
 
 const CHIP =
   "rounded-full border px-2 font-mono text-[11px] leading-5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
@@ -117,21 +121,27 @@ export function BusInspector() {
           <p className="text-muted-foreground px-1 py-6 text-center text-xs">Под фильтр ничего не попало</p>
         ) : (
           <ul className="flex flex-col gap-1.5">
-            {rows.map((event, at) => (
-              <li
-                className="grid grid-cols-[4rem_minmax(0,1fr)_auto] items-baseline gap-x-2 font-mono text-[11px]"
-                key={at}
-              >
-                <span className="text-muted-foreground">{time(event.ts)}</span>
-                <span className="text-card-foreground truncate" title={event.command}>
-                  {event.command}
-                </span>
-                <span className={cn("shrink-0", STATUS[event.status].text)}>
-                  {STATUS[event.status].glyph} {event.ms} мс
-                </span>
-                <span className="text-muted-foreground col-start-2 truncate">{event.tool}</span>
-              </li>
-            ))}
+            {rows.map((event, at) => {
+              const took = duration(event.ms);
+              return (
+                <li
+                  className="grid grid-cols-[4rem_minmax(0,1fr)_auto] items-baseline gap-x-2 font-mono text-[11px]"
+                  key={at}
+                >
+                  <span className="text-muted-foreground">{time(event.ts)}</span>
+                  <span className="text-card-foreground truncate" title={event.command}>
+                    {event.command}
+                  </span>
+                  <span
+                    className={cn("shrink-0", STATUS[event.status].text)}
+                    title={`${STATUS[event.status].lead} ${took}`}
+                  >
+                    {STATUS[event.status].glyph} {took}
+                  </span>
+                  <span className="text-muted-foreground col-start-2 truncate">{event.tool}</span>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
