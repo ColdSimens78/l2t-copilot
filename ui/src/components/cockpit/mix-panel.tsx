@@ -8,7 +8,7 @@
  * Предложения волатильны: [▲ переанализ] — единственный источник обновления.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowRight, Play, RefreshCw, Undo2 } from "lucide-react";
+import { ArrowRight, Lock, Play, RefreshCw, Undo2 } from "lucide-react";
 import type { MixProposal } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS } from "@/lib/parts";
@@ -361,8 +361,9 @@ export function MixPanel() {
       >
         Перетащи bounce-WAV — ИИ измерит баланс
       </section>
-      <p className="text-muted-foreground shrink-0 text-[10px]">
-        🔒 Анализ локальный: bounce, snapshot и метрики не покидают машину.
+      <p className="text-muted-foreground flex shrink-0 items-start gap-1 text-[10px]">
+        <Lock aria-hidden className="mt-px size-3 shrink-0" />
+        <span>Анализ локальный: bounce, snapshot и метрики не покидают машину.</span>
       </p>
     </div>
   );

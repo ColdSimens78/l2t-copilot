@@ -12,7 +12,7 @@
  * Приватность — суть фичи и часть интерфейса (§0.1).
  */
 import { useEffect, type ReactNode } from "react";
-import { Copy } from "lucide-react";
+import { Copy, Lock } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import type { ChannelVersion } from "@/store/channels";
 import { PARTS, PART_ORDER, versionDiff } from "@/lib/parts";
@@ -344,11 +344,14 @@ function Privacy({ onCopy }: { onCopy?: () => void }) {
   return (
     <section className="mt-auto shrink-0 rounded-lg border border-dashed p-2 text-[11px]">
       <p
-        className="text-muted-foreground leading-snug"
+        className="text-muted-foreground flex items-start gap-1 leading-snug"
         title="manifest.json лежит в staging/ workspace. Удалишь файл — статистика начнётся с нуля."
       >
-        🔒 Всё локально: считается из manifest.json в папке твоего проекта. Без облака, без
-        телеметрии, без отправки данных.
+        <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
+        <span>
+          Всё локально: считается из manifest.json в папке твоего проекта. Без облака, без
+          телеметрии, без отправки данных.
+        </span>
       </p>
       {onCopy ? (
         <Button className="mt-1.5" onClick={onCopy} size="xs" variant="outline">

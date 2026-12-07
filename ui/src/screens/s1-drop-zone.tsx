@@ -8,6 +8,7 @@
  * несут из менеджера перетаскиванием (lib/use-file-drop.ts).
  */
 import { useCallback, useRef } from "react";
+import { FileAudio } from "lucide-react";
 
 import { adapterMode } from "@/ipc/api";
 import { useCockpit } from "@/store/cockpit";
@@ -71,7 +72,8 @@ export function DropZone() {
           </div>
         ) : (
           <div className="flex flex-col gap-3">
-            <p className="text-card-foreground text-lg">📥 Перетащи WAV/FLAC сюда</p>
+            <FileAudio aria-hidden className="text-muted-foreground mx-auto -mb-2 size-8" strokeWidth={1.5} />
+            <p className="text-card-foreground text-lg">Перетащи WAV/FLAC сюда</p>
             <p className="text-muted-foreground text-xs">
               Loop X-Ray расскажет: темп, тональность, чего лупу не хватает.
             </p>

@@ -6,7 +6,7 @@
  * партии подсвечены палитрой канала. Правок нет: аранжировку правят в DAW.
  */
 import { useEffect, type ReactNode } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Flag } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS, stripKeyMarker } from "@/lib/parts";
 import { fmt, plural, pluralWord } from "@/lib/format";
@@ -109,9 +109,7 @@ export function PlaylistView() {
                   className="absolute top-0 left-0 z-10 flex items-center gap-0.5 font-mono text-[10px] leading-none"
                   title={`key-маркер сессии: ${busState.key_marker}`}
                 >
-                  <span aria-hidden className="text-warning">
-                    ⚑
-                  </span>
+                  <Flag aria-hidden className="text-warning size-3 shrink-0" fill="currentColor" />
                   <span className="text-card-foreground max-w-24 truncate">
                     {stripKeyMarker(busState.key_marker)}
                   </span>
