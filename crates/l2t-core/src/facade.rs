@@ -123,10 +123,16 @@ impl CockpitCore {
     /// **Loop X-Ray** (контрактная команда): анализ лупа → `XRayReport`.
     /// Композит из суб-инструментов analyzer (обход upstream-паники
     /// sections.rs, issue #3) + нормализация текстовых отчётов. Результат
-    /// запоминается как эталон Self-Check.
+    /// запоминается как эталон Self-Check; путь лупа пишется в staging
+    /// (C11: эталон переживает рестарт — UI показывает «переанализировать»).
     pub async fn analyze_loop(&mut self, path: &Path) -> CoreResult<XRayReport> {
         let report = self.analyze_report(path, "analyze_loop").await?;
         self.last_loop_xray = Some(report.clone());
+        // C11: best-effort — анализ уже удался, сбой записи эталона его
+        // не отменяет (паттерн автосейва)
+        if let Err(e) = staging::loop_ref_write(&self.staging_dir, &path.display().to_string()) {
+            eprintln!("[analyze_loop] loop_ref не записан: {e}");
+        }
         Ok(report)
     }
 
@@ -636,6 +642,14 @@ impl CockpitCore {
             bands_delta: Value::Object(bands_delta),
             verdict: if key_match && tempo_match { "ok" } else { "fail" }.into(),
         })
+    }
+
+    /// **Эталон лупа после рестарта** (v0.4, C11): последний
+    /// проанализированный луп из staging (`loop_ref.json`). `None` —
+    /// луп ещё не анализировали (или запись битая): UI показывает
+    /// empty-состояние «эталон сессии окна не хранится».
+    pub fn loop_reference(&self) -> Option<crate::contract::LoopRef> {
+        staging::loop_ref_read(&self.staging_dir)
     }
 
     /// Быстрая проверка живости слотов (Screen 0 «Разбудить движок»).

@@ -97,6 +97,36 @@ pub fn staging_json(dir: &Path) -> Value {
     serde_json::to_value(staging_read(dir)).unwrap_or(Value::Array(vec![]))
 }
 
+// ------------------------------------------------------------- C11 ----
+
+/// Файл эталона лупа (v0.4 C11) рядом с манифестом: отдельный файл, а не
+/// поле manifest.json — массив записей остаётся форматом v0.3 без
+/// миграции (старые истории читаются как есть).
+pub const LOOP_REF_FILE: &str = "loop_ref.json";
+
+/// Записать эталон лупа (analyze_loop после успешного анализа): путь
+/// проанализированного файла + время записи.
+pub fn loop_ref_write(dir: &Path, loop_path: &str) -> CoreResult<()> {
+    std::fs::create_dir_all(dir)
+        .map_err(|e| staging_err(format!("не создал {}: {e}", dir.display())))?;
+    let record = crate::contract::LoopRef {
+        loop_path: loop_path.to_string(),
+        ts: now_ms(),
+    };
+    let json = serde_json::to_vec_pretty(&record)
+        .map_err(|e| staging_err(format!("сериализация loop_ref: {e}")))?;
+    let path = dir.join(LOOP_REF_FILE);
+    std::fs::write(&path, json)
+        .map_err(|e| staging_err(format!("не записал {}: {e}", path.display())))
+}
+
+/// Прочитать эталон лупа (None — файла нет или битый: панель показывает
+/// empty-состояние «эталон не хранится», а не ошибку).
+pub fn loop_ref_read(dir: &Path) -> Option<crate::contract::LoopRef> {
+    let bytes = std::fs::read(dir.join(LOOP_REF_FILE)).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 fn staging_err(message: String) -> CoreError {
     CoreError::Tool { tool: "manifest".into(), message }
 }
@@ -167,5 +197,24 @@ mod tests {
         staging_append(&dir, &sug(1, Part::Bass)).unwrap();
         assert_eq!(staging_read(&dir).len(), 1);
         assert!(staging_read_checked(&dir).1, "после перезаписи манифест здоров");
+    }
+
+    /// C11: эталон лупа — roundtrip записи/чтения; нет файла или битый —
+    /// None (панель empty-состояния, не ошибка).
+    #[test]
+    fn loop_ref_roundtrip_and_graceful_absence() {
+        let dir = std::env::temp_dir().join("l2t-loop-ref-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loop_ref_read(&dir).is_none(), "нет файла — None");
+
+        loop_ref_write(&dir, "/ws/loops/loop.wav").unwrap();
+        let r = loop_ref_read(&dir).expect("эталон прочитан");
+        assert_eq!(r.loop_path, "/ws/loops/loop.wav");
+        assert!(r.ts > 0);
+
+        // битый файл — None, не ошибка
+        std::fs::write(dir.join(LOOP_REF_FILE), b"{broken").unwrap();
+        assert!(loop_ref_read(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

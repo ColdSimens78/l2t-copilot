@@ -348,6 +348,26 @@ pub struct MixMuteInput {
     pub on: bool,
 }
 
+/// Вход `import_audio` / `import_mid` (v0.4, C9): импорт СВОИХ дорожек
+/// в сессию (passthrough движка; человек-import ≠ suggestion, staging-
+/// записей не создаёт).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ImportTrackInput {
+    pub path: String,
+}
+
+/// Эталон лупа после рестарта ядра (v0.4, C11): analyze_loop пишет
+/// staging/loop_ref.json, новый CockpitCore на том же staging читает —
+/// S2/S6/[Микс] показывают «эталон: <луп> [переанализировать]».
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoopRef {
+    /// Путь к проанализированному лупу (для копий C5 — путь копии в
+    /// workspace: переанализ работает без доступа к оригиналу).
+    pub loop_path: String,
+    /// Unix-ms записи.
+    pub ts: u64,
+}
+
 // ------------------------------------------------- Acceptance (C7, v0.3) ----
 
 /// Статистика Acceptance Rate по партии (v0.3, C7; R3 — rejected для
@@ -647,6 +667,16 @@ mod tests {
         assert_eq!((x.tracks.as_deref(), x.on), (Some(&[9u64][..]), true));
         let x: MixMuteInput = serde_json::from_value(serde_json::json!({"on": false})).unwrap();
         assert_eq!((x.tracks.as_deref(), x.on), (None, false), "без tracks — вся сессия");
+
+        let x: ImportTrackInput =
+            serde_json::from_value(serde_json::json!({"path": "/l.wav"})).unwrap();
+        assert_eq!(x.path, "/l.wav");
+
+        let lr = LoopRef { loop_path: "/ws/loop.wav".into(), ts: 1733472000 };
+        let v = serde_json::to_value(&lr).unwrap();
+        assert_eq!(v["loop_path"], serde_json::json!("/ws/loop.wav"));
+        let back: LoopRef = serde_json::from_value(v).unwrap();
+        assert_eq!(back, lr);
 
         let x: ApplyMixInput = serde_json::from_value(serde_json::json!({"proposals": [
             {"id": "mix-1-0", "target": {"track_id": 28, "track_name": "Master 1"},

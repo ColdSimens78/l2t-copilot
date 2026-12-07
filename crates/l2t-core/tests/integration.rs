@@ -1206,6 +1206,43 @@ async fn apply_mix_rejects_stale_proposals() {
 }
 
 
+/// C11: эталон лупа переживает рестарт ядра — analyze_loop пишет
+/// loop_ref в staging, новый CockpitCore на том же staging читает его;
+/// до первого analyze_loop — None (честный empty-state).
+#[tokio::test]
+async fn loop_reference_persists_across_core_restart() {
+    let an_cfg = resolve_audio_analyzer();
+    if !an_cfg.command.is_file() {
+        eprintln!("SKIP: audio-analyzer не найден");
+        return;
+    }
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let staging = tempfile_staging("c11");
+    let mut core = CockpitCore::connect_in(an_cfg.clone(), broken_midi.clone(), staging.clone()).await;
+
+    // до анализа — эталона нет
+    assert!(core.loop_reference().is_none(), "свежее ядро без эталона");
+
+    let loop_file = std::env::temp_dir().join("l2t-c11-loop.wav");
+    write_sine_wav_amp(&loop_file, 6000.0);
+    core.analyze_loop(&loop_file).await.expect("анализ лупа");
+    let ref1 = core.loop_reference().expect("эталон после analyze_loop");
+    assert_eq!(ref1.loop_path, loop_file.display().to_string());
+    core.shutdown().await;
+
+    // «рестарт»: новый CockpitCore на том же staging видит эталон
+    let core2 = CockpitCore::connect_in(an_cfg, broken_midi, staging).await;
+    let ref2 = core2.loop_reference().expect("эталон пережил рестарт");
+    assert_eq!(ref2.loop_path, ref1.loop_path);
+    core2.shutdown().await;
+}
+
+
 /// **Рабочая сессия движка** (зазор №1, ратифицировано): create→tempo→
 /// import→автосейв→reopen в НОВОМ движке→inspect показывает всё; идемпотентный
 /// accept; сбой save на невозможном пути — bounded-ошибка.
