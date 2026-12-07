@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::env;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -44,11 +45,16 @@ pub fn audio_analyzer_bin() -> PathBuf {
 }
 
 fn executable(path: &Path) -> bool {
-    path.is_file()
+    #[cfg(unix)]
+    let is_exec = path.is_file()
         && path
             .metadata()
             .map(|m| m.permissions().mode() & 0o111 != 0)
-            .unwrap_or(false)
+            .unwrap_or(false);
+    #[cfg(not(unix))]
+    // Windows: exec-бита нет, достаточно существования файла.
+    let is_exec = path.is_file();
+    is_exec
 }
 
 /// Пресет midi-gen с fallback-резолвом: консольный скрипт репо-venv,
