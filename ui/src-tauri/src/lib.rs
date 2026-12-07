@@ -273,6 +273,19 @@ pub async fn mix_suggest<R: tauri::Runtime>(
     Ok(result)
 }
 
+/// Предложения по живой сессии (v0.4, C10): карточки из снимка микса и
+/// эталона лупа — без bounce и без LUFS.
+#[tauri::command]
+pub async fn mix_suggest_session<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+) -> Result<MixSuggestions, String> {
+    let mut core = core.lock().await;
+    let result = core.mix_suggest_session().await.map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
 /// Применить предложения микса (v0.3, C8): каждое — один mix_*-вызов.
 #[tauri::command]
 pub async fn apply_mix<R: tauri::Runtime>(
@@ -566,6 +579,7 @@ pub fn run() {
             export_track,
             commands::mix_snapshot,
             commands::mix_suggest,
+            commands::mix_suggest_session,
             commands::apply_mix,
             commands::mix_mute,
             commands::get_acceptance_stats,

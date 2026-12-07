@@ -7,6 +7,7 @@
  * analyze_loop / generate_part / regenerate / accept_part / reject_part /
  * adopt_loop / get_bus_state / run_self_check / export_track /
  * mix_snapshot / mix_suggest / apply_mix / mix_mute / get_acceptance_stats;
+ * v0.4: import_audio / import_mid / mix_suggest_session;
  * события — bus_log / suggestion_updated / host_status (сверено с шеллом).
  *
  * Провод: вход команды уходит одним объектом `input`, поля внутри —
@@ -21,6 +22,8 @@ import type {
   BusState,
   ExportTrackOutput,
   HostStatusEvent,
+  ImportAudioOutput,
+  ImportMidOutput,
   MixApplyResult,
   MixSnapshot,
   MixSuggestions,
@@ -123,6 +126,18 @@ export const tauriAdapter: CockpitApi = {
   // C7 (v0.3): форма ef28003 — команда появится в шелле с его проводкой.
   getAcceptanceStats() {
     return invoke<AcceptanceStats>("get_acceptance_stats");
+  },
+  // v0.4 (C9): вход одним объектом `input`; ответ — passthrough движка, у
+  // аудио и MIDI разные формы (ImportAudioOutput / ImportMidOutput)
+  importAudio(input) {
+    return invoke<ImportAudioOutput>("import_audio", { input });
+  },
+  importMid(input) {
+    return invoke<ImportMidOutput>("import_mid", { input });
+  },
+  // v0.4 (C10): вход пустой — ядро берёт живой снимок само
+  mixSuggestSession() {
+    return invoke<MixSuggestions>("mix_suggest_session");
   },
   // previewUrl не реализован: окно пока не умеет читать файлы песочницы
   // (ни asset-протокола, ни команды чтения) — [▶] честно выключен.

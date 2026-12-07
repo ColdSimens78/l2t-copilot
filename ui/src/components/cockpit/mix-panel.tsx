@@ -22,12 +22,13 @@ import { PanelSkeleton } from "@/components/cockpit/panel-skeleton";
 import { cn } from "@/lib/utils";
 
 const AUDIO_FILE = /\.(wav|flac|aiff?|aif|mp3|ogg)$/i;
-/** Подписи типов карточек — словарь §2 спеки. */
+/** Подписи типов карточек — словарь §2 спеки (mute_check — v0.4, по сессии). */
 const KIND_LABEL: Record<MixProposal["kind"], string> = {
   gain_balance: "громкость",
   pan_split: "пан",
   master_target: "до цели",
   phase_check: "фаза",
+  mute_check: "mute/solo",
 };
 
 const hhmm = (ts: number) =>
@@ -406,7 +407,9 @@ function SuggestionCard({
     <article
       className={cn(
         "rounded-xl border p-2",
-        card.kind === "phase_check" ? "border-warning/50" : "border-border",
+        card.kind === "phase_check" || card.kind === "mute_check"
+          ? "border-warning/50"
+          : "border-border",
       )}
     >
       <header className="flex items-baseline gap-2">
@@ -435,6 +438,10 @@ function SuggestionCard({
         ) : card.kind === "phase_check" ? (
           <span className="text-muted-foreground text-[10px]">
             диагностика: проверь фазу трека в SoundCraft
+          </span>
+        ) : card.kind === "mute_check" ? (
+          <span className="text-muted-foreground text-[10px]">
+            диагностика: проверь mute и solo трека в SoundCraft
           </span>
         ) : (
           <>

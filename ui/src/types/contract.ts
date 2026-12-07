@@ -20,6 +20,14 @@
  * ассистента (mix_snapshot/mix_mute из v0.2.2 + mix_suggest/apply_mix —
  * предложения баланса, применение по одной карточке; revert_mix — v1, в
  * контракте его нет); nullable BusState; BounceResult.
+ *
+ * v0.3.1 (R7): MixProposal.fingerprint — отпечаток состояния микса на
+ * момент анализа; apply_mix сверяет его с живым снимком.
+ *
+ * v0.4 (C9–C11): import_audio / import_mid (свои дорожки — passthrough
+ * движка, формы ответа разные); mix_suggest_session (карточки по живой
+ * сессии: MixSource, summary = null, kind mute_check); LoopRef — эталон
+ * лупа, переживший рестарт ядра.
  */
 
 // ─── Данные ────────────────────────────────────────────────────────────────
@@ -246,12 +254,24 @@ export interface MixSnapshot {
   tracks: MixSnapshotTrack[];
 }
 
-/** Карточка-предложение баланса — ровно одно действие одного трека (§0.5). */
+/**
+ * Карточка-предложение баланса — ровно одно действие одного трека (§0.5).
+ * master_target, phase_check и mute_check — ссылка и диагностика: через
+ * apply_mix они не применяются.
+ */
 export type MixProposalKind =
   | "gain_balance"
   | "pan_split"
   | "master_target"
-  | "phase_check";
+  | "phase_check"
+  /** Трек заглушен или в solo — проверка руками в движке (v0.4, по живой сессии). */
+  | "mute_check";
+
+/**
+ * Источник карточек: анализ bounce-файла или живая сессия (v0.4). По
+ * сессии LUFS нет — рождаются только относительные карточки.
+ */
+export type MixSource = "bounce" | "session";
 
 export interface MixProposal {
   /** Ядро резолвит карточку в mix_*-вызов при apply_mix (echo формы). */
@@ -279,6 +299,15 @@ export interface MixProposal {
   /** 0..1 (эвристика v0: 0.5..0.75 — честно скромная). */
   confidence: number;
   source: string;
+  /**
+   * Отпечаток состояния микса на момент анализа (R7): apply_mix сверяет его
+   * с живым снимком и отказывает «снимок устарел». Карточка уходит в apply_mix
+   * как есть — поле не пересобирать. null — отпечатка нет (карточка собрана
+   * вне ядра, сверки не будет); на старом проводе поля нет.
+   */
+  fingerprint?: string | null;
+  /** Откуда карточка — по bounce или по живой сессии. На старом проводе поля нет = bounce. */
+  mode?: MixSource;
 }
 
 /** Вход mix_suggest: файл bounce внутри песочницы. */
@@ -286,15 +315,21 @@ export interface MixSuggestInput {
   bounce_path: string;
 }
 
-/** Выход mix_suggest: сводка сравнения + список предложений. */
+/** Сводка по громкости одного bounce-анализа: без bounce (карточки по сессии) её нет. */
+export interface MixSummary {
+  bounce_lufs: number;
+  /** LUFS эталона лупа (mix_suggest без него даёт bounded-ошибку). */
+  loop_lufs: number;
+  /** Зазоры до целей: "spotify" → −14 − bounce и т.п. */
+  targets: Record<string, number>;
+}
+
+/** Выход mix_suggest / mix_suggest_session: список карточек + сводка (только по bounce). */
 export interface MixSuggestions {
-  summary: {
-    bounce_lufs: number;
-    /** LUFS эталона лупа (mix_suggest без него даёт bounded-ошибку). */
-    loop_lufs: number;
-    /** Зазоры до целей: "spotify" → −14 − bounce и т.п. */
-    targets: Record<string, number>;
-  };
+  /** Источник списка карточек. На старом проводе поля нет = bounce. */
+  mode?: MixSource;
+  /** По сессии — null: LUFS нет без bounce, сводку панели не из чего собрать. */
+  summary: MixSummary | null;
   suggestions: MixProposal[];
 }
 
@@ -326,6 +361,48 @@ export interface MixApplyResult {
 export interface MixMuteInput {
   tracks?: number[];
   on: boolean;
+}
+
+// ─── v0.4 · C9: свои дорожки — import_audio / import_mid (passthrough движка) ───
+
+/**
+ * Вход import_audio / import_mid: путь к своему .wav / .mid. Импорт — не
+ * предложение: записей в manifest не оставляет, Acceptance Rate не считает.
+ * Файл вне workspace ядро копирует в staging/imports.
+ */
+export interface ImportTrackInput {
+  path: string;
+}
+
+/** Один импортированный аудиофайл — форма движка file.import_audio. */
+export interface ImportedAudio {
+  track: number;
+  clip: number;
+  source: number;
+  /** Длина файла в кадрах и число его каналов. */
+  frames: number;
+  channels: number;
+}
+
+/** Выход import_audio: по одному элементу на файл. */
+export interface ImportAudioOutput {
+  imported: ImportedAudio[];
+}
+
+/** Выход import_mid — форма движка file.import_midi: ids появившихся дорожек. */
+export interface ImportMidOutput {
+  tracks: number[];
+}
+
+/**
+ * Эталон лупа после рестарта ядра (C11): staging/loop_ref.json — новое ядро
+ * на том же staging помнит проанализированный луп. Команды, отдающей запись
+ * в окно, в шелле пока нет.
+ */
+export interface LoopRef {
+  loop_path: string;
+  /** Unix-ms записи. */
+  ts: number;
 }
 
 // ─── v0.3 · C7: Acceptance Rate (формы contract.rs — минимальное ядро) ─────

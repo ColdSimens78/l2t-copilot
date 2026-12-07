@@ -24,6 +24,9 @@ import type {
   ExportTrackOutput,
   GeneratePartInput,
   HostStatusEvent,
+  ImportAudioOutput,
+  ImportMidOutput,
+  ImportTrackInput,
   MixMuteInput,
   MixSnapshot,
   MixSuggestInput,
@@ -81,6 +84,16 @@ export interface CockpitApi {
 
   // ── C7 (v0.3): Acceptance Rate — локальная статистика manifest ──
   getAcceptanceStats(): Promise<AcceptanceStats>;
+
+  // ── v0.4: свои дорожки (C9) и предложения по живой сессии (C10) ──
+  // Пока даёт только окно Tauri: мок их не симулирует — карточка-развилка и
+  // раздел «по сессии» приходят с UI v0.4, тогда методы станут обязательными.
+  /** Свой .wav дорожкой в сессию: ответ движка — по элементу на файл. */
+  importAudio?(input: ImportTrackInput): Promise<ImportAudioOutput>;
+  /** Свой .mid дорожкой в сессию: ответ движка — ids появившихся дорожек. */
+  importMid?(input: ImportTrackInput): Promise<ImportMidOutput>;
+  /** Карточки из живого снимка микса и эталона — без bounce и без LUFS. */
+  mixSuggestSession?(): Promise<MixSuggestions>;
 
   // ── Events (ядро → UI) ──
   onBusLog(handler: (event: BusLogEvent) => void): Unsubscribe;
