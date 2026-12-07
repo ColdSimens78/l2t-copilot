@@ -117,7 +117,7 @@
   --radius-xl: calc(var(--radius) * 1.4);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  /* Channel Rack: обводка-навигация из Loop X-Ray («→ Сгенерировать партии») */
+  /* Channel Rack: обводка-навигация из Loop X-Ray («→ К каналам») */
   --animate-rack-focus: rack-focus 1.6s ease-out;
   @keyframes rack-focus {
     0%,

@@ -313,7 +313,7 @@ export function XRayPanel() {
           title="Каналы уже знают темп и тональность лупа"
           variant="outline"
         >
-          Сгенерировать партии
+          К каналам
           <ArrowRight />
         </Button>
       </div>

@@ -40,7 +40,7 @@ export function ChannelRack() {
 
   return (
     <section aria-label="Channel Rack" className="bg-card relative flex min-h-0 flex-col rounded-2xl border p-3">
-      {/* навигация из Loop X-Ray («→ Сгенерировать партии»): короткая обводка Rack */}
+      {/* навигация из Loop X-Ray («→ К каналам»): короткая обводка Rack */}
       {rackFocusAt !== 0 ? (
         <span
           aria-hidden
