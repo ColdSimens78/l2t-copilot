@@ -12,8 +12,8 @@
     "windows": [
       {
         "title": "L2T Cockpit",
-        "width": 1100,
-        "height": 760,
+        "width": 1180,
+        "height": 900,
         "resizable": true,
         "fullscreen": false,
         "url": "index.html",

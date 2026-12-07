@@ -10,7 +10,9 @@
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use l2t_core::contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
@@ -21,7 +23,7 @@ use l2t_core::contract::{
 };
 use l2t_core::CockpitCore;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalRect, PhysicalSize, State};
 use tokio::sync::Mutex;
 
 /// Спайк-харнесс: JS пишет результат проверки, Rust печатает `SPIKE key=value`
@@ -402,6 +404,122 @@ fn run_e2e_once(webview: &tauri::Webview) {
     let _ = std::io::stdout().flush();
 }
 
+// ------------------------------------------------------------- окно ------
+
+/// Усечение по событиям окна — только первые две секунды после первого события
+/// и не больше трёх изменений размера: дальше размер окна — дело владельца.
+static FIT_STARTED: OnceLock<Instant> = OnceLock::new();
+static FIT_RESIZES: AtomicU8 = AtomicU8::new(0);
+const FIT_WINDOW: Duration = Duration::from_secs(2);
+const FIT_MAX_RESIZES: u8 = 3;
+
+/// Окно не больше рабочей области экрана (экран минус панели и Dock): стартовые
+/// 1180×900 не влезают в 1366×768 или в экран 13" ноутбука — нижняя строка (AI
+/// Dock) уходила бы за край. Усечение — только в меньшую сторону. Возвращает,
+/// изменила ли проверка размер окна.
+///
+/// `precise = false` — при старте, до первого события окна: рамку окна (заголовок
+/// ОС) Tauri тогда ещё не знает, усекается сама клиентская область. `precise =
+/// true` — по событию окна: в рабочую область укладывается окно целиком, с
+/// рамкой, и возвращается в неё, если вылезло краем.
+fn fit_window_to_work_area(window: &tauri::Window, precise: bool) -> bool {
+    if window.is_maximized().unwrap_or(false) || window.is_fullscreen().unwrap_or(false) {
+        return false;
+    }
+    // окно ещё не показано — тогда Tauri отдаёт основной монитор
+    let Some(monitor) = window.current_monitor().ok().flatten() else {
+        return false;
+    };
+    let area = monitor.work_area();
+    let Ok(inner) = window.inner_size() else {
+        return false;
+    };
+    let frame = match (precise, window.outer_size()) {
+        (true, Ok(outer)) => (
+            outer.width.saturating_sub(inner.width),
+            outer.height.saturating_sub(inner.height),
+        ),
+        _ => (0, 0),
+    };
+    let outer = (
+        inner.width.saturating_add(frame.0).min(area.size.width),
+        inner.height.saturating_add(frame.1).min(area.size.height),
+    );
+    let size = PhysicalSize::new(
+        outer.0.saturating_sub(frame.0),
+        outer.1.saturating_sub(frame.1),
+    );
+    let resized = size != inner;
+    if resized {
+        let _ = window.set_size(size);
+    }
+    if !precise {
+        return resized;
+    }
+    // окно, центрированное по большему размеру, торчало бы верхним краем
+    if let Ok(position) = window.outer_position() {
+        let (x, y) = inside_area((position.x, position.y), outer, area);
+        if (x, y) != (position.x, position.y) {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+        }
+    }
+    resized
+}
+
+/// Позиция окна размером `outer`, целиком лежащего в рабочей области: окно за
+/// её краем возвращается внутрь, внутри — не трогается.
+fn inside_area(
+    position: (i32, i32),
+    outer: (u32, u32),
+    area: &PhysicalRect<i32, u32>,
+) -> (i32, i32) {
+    let max_x = area.position.x + area.size.width.saturating_sub(outer.0) as i32;
+    let max_y = area.position.y + area.size.height.saturating_sub(outer.1) as i32;
+    (
+        position.0.clamp(area.position.x, max_x),
+        position.1.clamp(area.position.y, max_y),
+    )
+}
+
+#[cfg(test)]
+mod window_fit_tests {
+    use super::inside_area;
+    use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
+
+    fn area(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
+        PhysicalRect {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        }
+    }
+
+    #[test]
+    fn window_inside_the_work_area_stays_where_it_is() {
+        // высота окна 699 оставляет ему не больше 29 px отступа сверху
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, 12), (1180, 699), &inside), (93, 12));
+    }
+
+    #[test]
+    fn window_centred_by_a_larger_height_is_pulled_back_inside() {
+        // окно 1180×900 центрировано на экране 1366×768: верхний край на −116
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, -116), (1180, 699), &inside), (93, 0));
+    }
+
+    #[test]
+    fn window_below_the_work_area_is_pulled_up() {
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, 728), (1180, 699), &inside), (93, 29));
+    }
+
+    #[test]
+    fn second_monitor_offsets_are_respected() {
+        let right = area(1920, 40, 1920, 1040);
+        assert_eq!(inside_area((5000, 3000), (1180, 900), &right), (2660, 180));
+    }
+}
+
 // ------------------------------------------------------------- вход ------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -420,6 +538,19 @@ pub fn run() {
             // звать invoke из контекста окна
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 run_e2e_once(webview);
+            }
+        })
+        .on_window_event(|window, event| {
+            // старт окна: оконная система сообщила реальные размер и позицию —
+            // усечь окно по рабочей области целиком, с рамкой
+            if matches!(
+                event,
+                tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Moved(_)
+            ) && FIT_STARTED.get_or_init(Instant::now).elapsed() < FIT_WINDOW
+                && FIT_RESIZES.load(Ordering::SeqCst) < FIT_MAX_RESIZES
+                && fit_window_to_work_area(window, true)
+            {
+                FIT_RESIZES.fetch_add(1, Ordering::SeqCst);
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -443,6 +574,11 @@ pub fn run() {
             commands::get_acceptance_stats
         ])
         .setup(|app| {
+            // Окно — не больше рабочей области экрана: до показа, без скачка размера
+            // (рабочая проверка — по первому событию окна, см. on_window_event).
+            if let Some(window) = app.get_webview_window("main") {
+                fit_window_to_work_area(&window.as_ref().window(), false);
+            }
             // Поднять шину: analyzer + midi-gen + ратифицированный движок
             // (roots на workspace, staging внутри roots) — CockpitCore::connect().
             // Битый слот не убивает приложение — get_mcp_slots покажет его.
