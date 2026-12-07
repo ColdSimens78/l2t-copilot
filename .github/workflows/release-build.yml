@@ -45,13 +45,11 @@ jobs:
       - name: install frontend dependencies
         run: pnpm install --frozen-lockfile
 
+      # pnpm-workspace: лок в корне репо, tauri-action его не видит и
+      # откатывается на npm (Missing script: "tauri") — зовём CLI напрямую.
       - name: build cockpit (tauri)
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: ui
-          args: --release
+        working-directory: ui
+        run: pnpm tauri build
 
       - name: upload bundles
         uses: actions/upload-artifact@v4
