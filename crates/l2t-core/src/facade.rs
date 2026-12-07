@@ -749,6 +749,9 @@ impl CockpitCore {
             .zip(loop_xray.bands.get("mid"))
             .map(|(b, l)| band_delta_db(*b, *l))
             .unwrap_or(0.0);
+        // R7: отпечаток уровневого состояния, на котором считались
+        // предложения, — apply_mix сверит с живым
+        let fingerprint = mix_fingerprint(&snapshot);
 
         let stamp = now_ms();
         let suggestions = plan_mix_proposals(
@@ -776,10 +779,11 @@ impl CockpitCore {
                 band_delta: s.band_delta,
                 true_peak: s.true_peak,
             },
-            confidence: s.confidence,
-            source: "l2t-core: mix_snapshot + analyzer compare".into(),
-        })
-        .collect();
+                confidence: s.confidence,
+                source: "l2t-core: mix_snapshot + analyzer compare".into(),
+                fingerprint: Some(fingerprint.clone()),
+            })
+            .collect();
         let mut targets = std::collections::BTreeMap::new();
         targets.insert("spotify".into(), round2(SPOTIFY_LUFS - bounce_lufs));
         targets.insert("apple".into(), round2(APPLE_LUFS - bounce_lufs));
@@ -800,7 +804,34 @@ impl CockpitCore {
     /// предложения не мешает остальным — честный {applied, failed}.
     pub async fn apply_mix(&mut self, proposals: &[MixProposal]) -> MixApplyResult {
         let mut out = MixApplyResult { applied: Vec::new(), failed: Vec::new() };
+        // R7 (v0.3.1): защита от устаревания — предложения считались на
+        // снимке mix_suggest; если микс менялся после (ручные гейны/mute,
+        // импорт), применять их к устаревшей картине нельзя. Живой
+        // отпечаток — один inspect на батч; движок не жив → сверка
+        // невозможна, дальше честные per-item ошибки mix_*.
+        let live_fp = if proposals.iter().any(|p| p.fingerprint.is_some()) {
+            let snapshot = self.mix_snapshot().await;
+            if snapshot.get("engine") == Some(&json!("up")) {
+                Some(mix_fingerprint(&snapshot))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         for p in proposals {
+            if let (Some(expected), Some(actual)) =
+                (p.fingerprint.as_deref(), live_fp.as_deref())
+                && expected != actual
+            {
+                out.failed.push(MixFailed {
+                    id: p.id.clone(),
+                    error: "снимок устарел — микс менялся после mix_suggest; \
+                            запустите mix_suggest заново"
+                        .into(),
+                });
+                continue;
+            }
             let attempt = match p.kind {
                 MixProposalKind::GainBalance => match p.proposed.delta_db {
                     Some(db) => self
@@ -1569,6 +1600,51 @@ fn band_delta_db(bounce: f64, reference: f64) -> f64 {
     }
 }
 
+/// Отпечаток уровневого состояния микса (v0.3.1, R7 — защита apply_mix
+/// от устаревания): детерминированный хеш проекции tracks — id, имя,
+/// тип, громкость, пан (семантика effective_pan), mute, solo — по
+/// возрастанию id. Любое изменение уровней/мутов/состава треков (ручные
+/// гейны, mute, импорт) меняет отпечаток; порядок треков — нет. Хеш
+/// сессионный (DefaultHasher, std): достаточно — предложения волатильны
+/// в рамках сессии кокпита (спека §6).
+fn mix_fingerprint(snapshot: &Value) -> String {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut tracks: Vec<&Value> = snapshot
+        .get("tracks")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    tracks.sort_by_key(|t| t.get("id").and_then(Value::as_u64).unwrap_or(0));
+    hasher.write_u64(tracks.len() as u64);
+    for t in tracks {
+        hasher.write_u64(t.get("id").and_then(Value::as_u64).unwrap_or(0));
+        for key in ["name", "kind"] {
+            let v = t.get(key).and_then(Value::as_str).unwrap_or("");
+            hasher.write(v.as_bytes());
+            hasher.write_u8(0xFF); // разделитель строк
+        }
+        // числа: 0 = поля нет, 1 = значение (биты), 2 = ноль (и −0.0 —
+        // тот же код, чтобы движковый −0.0 не рожал ложный «устарел»)
+        for value in [
+            t.get("volume_db").and_then(Value::as_f64),
+            t.get("pan").and_then(Value::as_array).and_then(|a| effective_pan(a)),
+        ] {
+            match value {
+                Some(v) if v != 0.0 => {
+                    hasher.write_u8(1);
+                    hasher.write_u64(v.to_bits());
+                }
+                Some(_) => hasher.write_u8(2),
+                None => hasher.write_u8(0),
+            }
+        }
+        hasher.write_u8(t.get("mute").and_then(Value::as_bool).unwrap_or(false) as u8);
+        hasher.write_u8(t.get("solo").and_then(Value::as_bool).unwrap_or(false) as u8);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
 /// Разбор проекции mix_snapshot в типы планировщика; битый элемент —
 /// пропускается (снимок движка может меняться между вызовами).
 fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
@@ -1956,6 +2032,43 @@ mod tests {
             volume_db,
             pan,
         }
+    }
+
+    /// R7: отпечаток детерминирован, не зависит от порядка треков и
+    /// меняется от любого изменения уровней/мутов/состава.
+    #[test]
+    fn mix_fingerprint_tracks_levels_and_composition() {
+        let track = |id: i64, vol: f64, mute: bool| {
+            json!({"id": id, "name": "Bass", "kind": "instrument",
+                   "volume_db": vol, "pan": [0.0], "mute": mute, "solo": false})
+        };
+        let snap = json!({"engine": "up", "tracks": [track(7, -5.0, false), track(28, 0.0, false)]});
+        let base = mix_fingerprint(&snap);
+        assert_eq!(base, mix_fingerprint(&snap), "детерминизм");
+
+        // порядок треков не влияет (сортировка по id)
+        let reordered = json!({"engine": "up", "tracks":
+            [track(28, 0.0, false), track(7, -5.0, false)]});
+        assert_eq!(base, mix_fingerprint(&reordered), "порядок не в счёте");
+
+        // чувствительность: громкость, мут, пан, состав
+        let loud = json!({"engine": "up", "tracks": [track(7, -2.0, false), track(28, 0.0, false)]});
+        let muted = json!({"engine": "up", "tracks": [track(7, -5.0, true), track(28, 0.0, false)]});
+        let panned = json!({"engine": "up", "tracks": [
+            json!({"id": 7, "name": "Bass", "kind": "instrument",
+                   "volume_db": -5.0, "pan": [-0.4], "mute": false, "solo": false}),
+            track(28, 0.0, false)]});
+        let extra = json!({"engine": "up", "tracks":
+            [track(7, -5.0, false), track(28, 0.0, false), track(9, -6.0, false)]});
+        for (what, snap2) in [("громкость", loud), ("мут", muted), ("пан", panned), ("состав", extra)] {
+            assert_ne!(base, mix_fingerprint(&snap2), "{what} должен менять отпечаток");
+        }
+        // −0.0 и 0.0 — один отпечаток (движковый −0.0 не рожает ложный «устарел»)
+        let neg_zero = json!({"engine": "up", "tracks": [
+            json!({"id": 7, "name": "Bass", "kind": "instrument",
+                   "volume_db": -5.0, "pan": [-0.0], "mute": false, "solo": false}),
+            track(28, 0.0, false)]});
+        assert_eq!(base, mix_fingerprint(&neg_zero), "−0.0 ≡ 0.0");
     }
 
     /// R11: симметричный стерео-пан [-1, 1] — центр, а не «жёстко влево»

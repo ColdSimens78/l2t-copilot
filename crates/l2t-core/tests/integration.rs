@@ -1081,6 +1081,17 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
     ids.dedup();
     assert_eq!(ids.len(), sug.suggestions.len(), "id уникальны");
 
+    // master_target — карточка-ссылка: apply честно отказывает ПО ТИПУ
+    // (отпечаток ещё свежий; R7-отказ «устарел» после применений —
+    // отдельный тест apply_mix_rejects_stale_proposals)
+    let mut link = gain.clone();
+    link.id = "mix-link".into();
+    link.kind = MixProposalKind::MasterTarget;
+    let res2 = core.apply_mix(std::slice::from_ref(&link)).await;
+    assert!(res2.applied.is_empty());
+    assert_eq!(res2.failed.len(), 1);
+    assert!(res2.failed[0].error.contains("не применяется"), "{:?}", res2.failed);
+
     // apply: громкость мастера вырастает ровно на дельту
     let res = core.apply_mix(std::slice::from_ref(gain)).await;
     assert!(res.failed.is_empty(), "failed: {:?}", res.failed);
@@ -1098,15 +1109,99 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
         (vol - gain.proposed.delta_db.unwrap()).abs() < 0.02,
         "volume после apply: {vol}"
     );
+    core.shutdown().await;
+}
 
-    // master_target — карточка-ссылка: apply честно отказывает
-    let mut link = gain.clone();
-    link.id = "mix-link".into();
-    link.kind = MixProposalKind::MasterTarget;
-    let res2 = core.apply_mix(std::slice::from_ref(&link)).await;
-    assert!(res2.applied.is_empty());
-    assert_eq!(res2.failed.len(), 1);
-    assert!(res2.failed[0].error.contains("не применяется"), "{:?}", res2.failed);
+
+/// R7: suggest → ручное изменение микса → apply старых предложений —
+/// bounded-отказ «снимок устарел»; предложение без fingerprint (старый
+/// клиент) применяется как раньше; повторный suggest снимает свежий
+/// отпечаток и apply снова зелёный.
+#[tokio::test]
+async fn apply_mix_rejects_stale_proposals() {
+    let engine_bin = resolve_soundcraft().command;
+    let an_cfg = resolve_audio_analyzer();
+    if !engine_bin.is_file() || !an_cfg.command.is_file() {
+        eprintln!("SKIP: soundcraft-cli или audio-analyzer не найдены");
+        return;
+    }
+    let ws = tempfile_staging("stale");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        args: vec![
+            "mcp".into(),
+            "--demo".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let broken_midi = ServerConfig {
+        name: "midi-gen",
+        command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(an_cfg, broken_midi, ws.join("staging")).await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+    for _ in 0..100 {
+        if !core.get_bus_state().await.tracks.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    let quiet = ws.join("quiet-loop.wav");
+    write_sine_wav_amp(&quiet, 6000.0);
+    core.analyze_loop(&quiet).await.expect("эталон лупа");
+    let raw = ws.join("mix-raw.wav");
+    core.bounce_engine(&raw).await.expect("bounce демо");
+
+    let sug = core.mix_suggest(&raw).await.expect("mix_suggest");
+    let gain = sug
+        .suggestions
+        .iter()
+        .find(|p| p.kind == MixProposalKind::GainBalance)
+        .expect("гейн-предложение")
+        .clone();
+    assert!(gain.fingerprint.is_some(), "suggest обязан ставить отпечаток (R7)");
+
+    // ручное изменение микса после suggest (имитация рук в SoundCraft)
+    core.mix_volume(Some(&[gain.target.track_id]), None, Some(0.5))
+        .await
+        .expect("ручной гейн");
+
+    let stale = core.apply_mix(std::slice::from_ref(&gain)).await;
+    assert!(stale.applied.is_empty(), "устаревшее не применяется");
+    assert_eq!(stale.failed.len(), 1);
+    assert!(
+        stale.failed[0].error.contains("устарел"),
+        "текст отказа: {:?}",
+        stale.failed
+    );
+
+    // back-compat: предложение без fingerprint (старый клиент) — без сверки
+    let mut legacy = gain.clone();
+    legacy.fingerprint = None;
+    let res = core.apply_mix(std::slice::from_ref(&legacy)).await;
+    assert!(res.failed.is_empty(), "fp: None применяется как раньше");
+    assert_eq!(res.applied.len(), 1);
+
+    // повторный suggest снимает свежий отпечаток — apply снова зелёный
+    let sug2 = core.mix_suggest(&raw).await.expect("повторный suggest");
+    if let Some(p) = sug2
+        .suggestions
+        .iter()
+        .find(|p| p.kind == MixProposalKind::GainBalance)
+    {
+        let res2 = core.apply_mix(std::slice::from_ref(p)).await;
+        assert!(res2.failed.is_empty(), "свежее применяется: {:?}", res2.failed);
+    }
     core.shutdown().await;
 }
 

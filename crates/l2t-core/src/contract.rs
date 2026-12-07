@@ -443,6 +443,13 @@ pub struct MixProposal {
     /// Эвристика v0 — честно скромная (0.5..0.75).
     pub confidence: f64,
     pub source: String,
+    /// Отпечаток уровневого состояния микса на момент mix_suggest
+    /// (v0.3.1, R7): apply_mix сверяет его с живым снимком и отказывает
+    /// bounded-ошибкой «снимок устарел» при расхождении. `None` —
+    /// предложение собрано вне ядра (старый клиент): применяется как
+    /// есть, без сверки.
+    #[serde(default)]
+    pub fingerprint: Option<String>,
 }
 
 /// Сводка микса на момент mix_suggest.
@@ -770,6 +777,7 @@ mod tests {
             metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None, true_peak: Some(-4.35) },
             confidence: 0.6,
             source: "l2t-core: mix_snapshot + analyzer compare".into(),
+            fingerprint: Some("0123abcd".into()),
         };
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["id"], serde_json::json!("mix-1-0"));
@@ -778,8 +786,20 @@ mod tests {
         assert_eq!(v["proposed"]["delta_db"], serde_json::json!(1.5));
         assert_eq!(v["metrics"]["lufs_delta"], serde_json::json!(1.5));
         assert_eq!(v["metrics"]["true_peak"], serde_json::json!(-4.35));
+        assert_eq!(v["fingerprint"], serde_json::json!("0123abcd"), "R7");
         let back: MixProposal = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
+
+        // обратная совместимость v0.3: провод без fingerprint (старый
+        // клиент) читается — сверки не будет, применение как раньше
+        let legacy: MixProposal = serde_json::from_value(serde_json::json!({
+            "id": "mix-legacy", "target": {"track_id": 7, "track_name": "Bass"},
+            "kind": "pan_split", "current": {"volume_db": null, "pan": 0.0},
+            "proposed": {"delta_db": null, "pan": -0.4}, "delta_display": "центр → L 0.4",
+            "rationale": "центр скучен", "metrics": {"band_delta": 3.2},
+            "confidence": 0.5, "source": "l2t-core"
+        })).unwrap();
+        assert_eq!(legacy.fingerprint, None, "отсутствие fp — легально (serde default)");
     }
 
     /// v0.3 (C8): типы предложений на проводе — snake_case.

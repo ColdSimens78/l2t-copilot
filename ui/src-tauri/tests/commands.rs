@@ -50,6 +50,7 @@ fn dummy_proposal(id: &str, kind: MixProposalKind) -> MixProposal {
         },
         confidence: 0.6,
         source: "shell test".into(),
+        fingerprint: None, // R7: поле опционально — форма старого клиента легальна
     }
 }
 
