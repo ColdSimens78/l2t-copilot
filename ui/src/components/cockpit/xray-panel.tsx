@@ -94,15 +94,21 @@ export function XRayPanel() {
 
   if (analyzing && !xray) return <PanelSkeleton label="Слушаю луп" rows={XRAY_ROWS} />;
   if (!xray) {
+    // отчёта нет — в центре стоит зона броска, и ошибку с кнопками показывает она;
+    // полоса выше нужна только когда отчёт на экране и зоны в центре нет
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        {errorStrip}
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
           <p className="text-card-foreground text-sm">Лупа ещё нет</p>
           <p className="text-muted-foreground text-xs leading-snug">
             Перетащи WAV/FLAC в центр окна — здесь появится разбор: темп, тональность,
             громкость и спектр.
           </p>
+          {xrayError ? (
+            <p className="text-muted-foreground text-xs leading-snug">
+              Прошлая попытка не удалась — ошибка и кнопки в центре окна.
+            </p>
+          ) : null}
         </div>
       </div>
     );
