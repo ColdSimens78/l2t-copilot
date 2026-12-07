@@ -1243,6 +1243,127 @@ async fn loop_reference_persists_across_core_restart() {
 }
 
 
+/// C9: свои дорожки из окна — import_mid/import_audio принимают путь
+/// ВНЕ workspace (правило №1: копия в staging/imports), движок добавляет
+/// дорожки в пустую рабочую сессию; движок не жив — bounded-ошибка.
+#[tokio::test]
+async fn import_track_passthrough_copies_outside_files() {
+    let engine_bin = resolve_soundcraft().command;
+    if !engine_bin.is_file() {
+        eprintln!("SKIP: soundcraft-cli не найден");
+        return;
+    }
+    let example_mid = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/minor_piano_strings_title.mid");
+    if !example_mid.is_file() {
+        eprintln!("SKIP: examples/minor_piano_strings_title.mid не найден");
+        return;
+    }
+
+    let ws = tempfile_staging("c9");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        // без --demo: пустая рабочая сессия — импорт создаёт первые треки
+        args: vec![
+            "mcp".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(
+        ServerConfig {
+            name: "audio-analyzer",
+            command: PathBuf::from("/nonexistent/mcp-server"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ServerConfig {
+            name: "midi-gen",
+            command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ws.join("staging"),
+    )
+    .await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+    assert!(core.get_bus_state().await.tracks.is_empty(), "пустая сессия");
+
+    // свои файлы ВНЕ workspace (staging.parent() = /tmp, /var/tmp — снаружи)
+    let outside_dir = std::path::PathBuf::from("/var/tmp");
+    let mid = outside_dir.join("l2t-c9-melody.mid");
+    std::fs::copy(&example_mid, &mid).expect("копия .mid вне workspace");
+    let wav = outside_dir.join("l2t-c9-tone.wav");
+    write_sine_wav(&wav);
+
+    // импорт MIDI: passthrough отдаёт tracks движка, дорожки появляются
+    let res_mid = core.import_mid(&mid).await.expect("import_mid");
+    assert!(
+        !res_mid["tracks"]
+            .as_array()
+            .expect("tracks в ответе")
+            .is_empty(),
+        "форма движка (mid): {res_mid}"
+    );
+    // импорт AUDIO: у file.import_audio своя форма — imported[{track,…}]
+    let res_wav = core.import_audio(&wav).await.expect("import_audio");
+    assert!(
+        !res_wav["imported"]
+            .as_array()
+            .expect("imported в ответе")
+            .is_empty(),
+        "форма движка (audio): {res_wav}"
+    );
+
+    // в сессии все импортированные дорожки (пример несёт 5 MIDI-треков
+    // + 1 аудио); копии — в staging/imports
+    let mid_tracks = res_mid["tracks"].as_array().unwrap().len();
+    let state = core.get_bus_state().await;
+    assert_eq!(
+        state.tracks.len(),
+        mid_tracks + 1,
+        "mid ({mid_tracks}) + wav (1) в сессии"
+    );
+    let imports: Vec<String> = std::fs::read_dir(ws.join("staging").join("imports"))
+        .expect("staging/imports")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
+    assert_eq!(imports.len(), 2, "копии импортов: {imports:?}");
+    assert!(mid.is_file() && wav.is_file(), "оригиналы не перемещаются");
+
+    // движок не жив — bounded-ошибка (проверка на ядре без движка)
+    let mut core2 = CockpitCore::connect_in(
+        ServerConfig {
+            name: "audio-analyzer",
+            command: PathBuf::from("/nonexistent/mcp-server"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ServerConfig {
+            name: "midi-gen",
+            command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        tempfile_staging("c9-noengine"),
+    )
+    .await;
+    let err = core2.import_audio(&wav).await.unwrap_err();
+    assert!(err.to_string().contains("движок"), "got: {err}");
+    let err = core2.import_mid(&mid).await.unwrap_err();
+    assert!(err.to_string().contains("движок"), "got: {err}");
+    core2.shutdown().await;
+    core.shutdown().await;
+}
+
+
 /// **Рабочая сессия движка** (зазор №1, ратифицировано): create→tempo→
 /// import→автосейв→reopen в НОВОМ движке→inspect показывает всё; идемпотентный
 /// accept; сбой save на невозможном пути — bounded-ошибка.

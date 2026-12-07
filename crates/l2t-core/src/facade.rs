@@ -578,12 +578,12 @@ impl CockpitCore {
         }
     }
 
-    /// R5 (правило №1 шины для анализа bounce): путь вне workspace движка
-    /// копируется в `staging/loops/` (как C5 у дроп-зоны), анализируется
-    /// копия; путь внутри workspace возвращается как есть. Workspace
+    /// R5/C9 (правило №1 шины): файл вне workspace копируется в
+    /// `staging/<subdir>/` (метка времени в имени — повторы не
+    /// перетирают), внутри workspace возвращается как есть. Workspace
     /// выводится из расположения staging (в проде staging лежит внутри
     /// workspace — правило №1 того и требует).
-    fn bounce_for_analysis(&self, path: &Path) -> CoreResult<PathBuf> {
+    fn copy_into_workspace(&self, path: &Path, subdir: &str, tool: &str) -> CoreResult<PathBuf> {
         let in_workspace = self
             .staging_dir
             .parent()
@@ -593,24 +593,29 @@ impl CockpitCore {
             return Ok(path.to_path_buf());
         }
         self.ensure_staging()?;
-        let loops = self.staging_dir.join("loops");
-        std::fs::create_dir_all(&loops).map_err(|e| CoreError::Tool {
-            tool: "self_check".into(),
-            message: format!("не создал {}: {e}", loops.display()),
+        let dir = self.staging_dir.join(subdir);
+        std::fs::create_dir_all(&dir).map_err(|e| CoreError::Tool {
+            tool: tool.into(),
+            message: format!("не создал {}: {e}", dir.display()),
         })?;
         let stem = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "bounce.wav".into());
-        let dest = loops.join(format!("{}_{}", now_ms(), stem));
+            .unwrap_or_else(|| "file".into());
+        let dest = dir.join(format!("{}_{}", now_ms(), stem));
         std::fs::copy(path, &dest).map_err(|e| CoreError::Tool {
-            tool: "self_check".into(),
+            tool: tool.into(),
             message: format!(
-                "bounce вне workspace ({}) — копия в staging не удалась: {e}",
+                "файл вне workspace ({}) — копия в staging не удалась: {e}",
                 path.display()
             ),
         })?;
         Ok(dest)
+    }
+
+    /// R5 (правило №1 шины для анализа bounce): см. copy_into_workspace.
+    fn bounce_for_analysis(&self, path: &Path) -> CoreResult<PathBuf> {
+        self.copy_into_workspace(path, "loops", "self_check")
     }
 
     /// Контрактная команда **Self-Check** (PRD §4): сравнить баунс с
@@ -727,6 +732,48 @@ impl CockpitCore {
             manifest_ok,
             per_part,
         }
+    }
+
+    // --------------------------------- v0.4: свои дорожки (C9) ----
+
+    /// **Импорт своих дорожек** (v0.4, C9): passthrough движковых
+    /// `file.import_audio`/`file.import_midi` — свои .wav/.mid становятся
+    /// дорожками сессии. Файл вне workspace копируется в
+    /// `staging/imports/` (правило №1). Человек-import ≠ suggestion:
+    /// staging-записей манифеста не создаёт, C7-статистику не трогает.
+    /// Внимание: чужой .mid может нести темп — темп-карта сессии
+    /// перезаписывается им (upstream #1702; наши партии чисты).
+    pub async fn import_audio(&mut self, path: &Path) -> CoreResult<Value> {
+        self.import_track(path, "file.import_audio", "import_audio").await
+    }
+
+    /// **Импорт своих MIDI-дорожек** (v0.4, C9) — см. import_audio.
+    pub async fn import_mid(&mut self, path: &Path) -> CoreResult<Value> {
+        self.import_track(path, "file.import_midi", "import_mid").await
+    }
+
+    async fn import_track(
+        &mut self,
+        path: &Path,
+        engine_cmd: &str,
+        facade_cmd: &str,
+    ) -> CoreResult<Value> {
+        let engine = self.engine.as_ref().ok_or_else(|| CoreError::Tool {
+            tool: facade_cmd.into(),
+            message: "движок SoundCraft не подключён (см. get_mcp_slots / Screen 0)".into(),
+        })?;
+        let file = self.copy_into_workspace(path, "imports", facade_cmd)?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            facade_cmd,
+            json!({"command": engine_cmd,
+                   "params": {"path": file.display().to_string()}}),
+            self.call_timeout,
+        )
+        .await?;
+        Ok(v)
     }
 
     // ------------------------------------------------ Mix Assistant (C8) ----
