@@ -13,7 +13,8 @@
 use std::path::PathBuf;
 
 use l2t_core::contract::{
-    AcceptanceStats, ApplyMixInput, MixApplyResult, MixMuteInput, MixProposal,
+    AcceptanceStats, ApplyMixInput, ImportTrackInput, MixApplyResult, MixMuteInput,
+    MixProposal,
     MixProposalKind, MixSuggestInput, MixTarget,
 };
 use app_lib::commands;
@@ -108,6 +109,24 @@ async fn v03_commands_respond_from_tauri_shell() {
         handle.clone(),
         state.clone(),
         MixMuteInput { tracks: Some(vec![9]), on: true },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+
+    // C9: импорт-команды зарегистрированы и отдают bounded-ошибку движка
+    let err = commands::import_audio(
+        handle.clone(),
+        state.clone(),
+        ImportTrackInput { path: "/var/tmp/l2t-shell.wav".into() },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+    let err = commands::import_mid(
+        handle,
+        state,
+        ImportTrackInput { path: "/var/tmp/l2t-shell.mid".into() },
     )
     .await
     .unwrap_err();

@@ -1338,6 +1338,15 @@ async fn import_track_passthrough_copies_outside_files() {
     assert_eq!(imports.len(), 2, "копии импортов: {imports:?}");
     assert!(mid.is_file() && wav.is_file(), "оригиналы не перемещаются");
 
+    // битый путь: файла нет — bounded-ошибка копирования (детерминированная
+    // на вне-workspace пути), движок не зовётся
+    let missing = std::path::PathBuf::from("/var/tmp/l2t-c9-nonexistent.mid");
+    let err = core.import_mid(&missing).await.unwrap_err();
+    assert!(
+        err.to_string().contains("копия в staging не удалась"),
+        "got: {err}"
+    );
+
     // движок не жив — bounded-ошибка (проверка на ядре без движка)
     let mut core2 = CockpitCore::connect_in(
         ServerConfig {

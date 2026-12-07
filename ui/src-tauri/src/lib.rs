@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use l2t_core::contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
     BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus,
-    MasterTarget, MixApplyResult, MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
+    ImportTrackInput, MasterTarget, MixApplyResult, MixMuteInput, MixSuggestInput,
+    MixSuggestions, PartVersion,
     RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionUpdated,
     XRayReport,
 };
@@ -309,6 +310,41 @@ pub async fn get_acceptance_stats(
     Ok(core.lock().await.get_acceptance_stats())
 }
 
+/// Импорт своего аудио-файла дорожкой (v0.4, C9): passthrough
+/// file.import_audio; файл вне workspace ядро копирует в staging/imports.
+#[tauri::command]
+pub async fn import_audio<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: ImportTrackInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .import_audio(std::path::Path::new(&input.path))
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Импорт своего MIDI-файла дорожкой (v0.4, C9): passthrough
+/// file.import_midi; чужой .mid может нести темп — темп-карта сессии
+/// перезаписывается им (upstream #1702).
+#[tauri::command]
+pub async fn import_mid<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: ImportTrackInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .import_mid(std::path::Path::new(&input.path))
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
 }
 
 // ------------------------------------------------------------- e2e ------
@@ -571,7 +607,9 @@ pub fn run() {
             commands::mix_suggest,
             commands::apply_mix,
             commands::mix_mute,
-            commands::get_acceptance_stats
+            commands::get_acceptance_stats,
+            commands::import_audio,
+            commands::import_mid
         ])
         .setup(|app| {
             // Окно — не больше рабочей области экрана: до показа, без скачка размера
