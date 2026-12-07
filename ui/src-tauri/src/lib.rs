@@ -517,45 +517,6 @@ fn inside_area(
     )
 }
 
-#[cfg(test)]
-mod window_fit_tests {
-    use super::inside_area;
-    use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
-
-    fn area(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
-        PhysicalRect {
-            position: PhysicalPosition::new(x, y),
-            size: PhysicalSize::new(width, height),
-        }
-    }
-
-    #[test]
-    fn window_inside_the_work_area_stays_where_it_is() {
-        // высота окна 699 оставляет ему не больше 29 px отступа сверху
-        let inside = area(0, 0, 1366, 728);
-        assert_eq!(inside_area((93, 12), (1180, 699), &inside), (93, 12));
-    }
-
-    #[test]
-    fn window_centred_by_a_larger_height_is_pulled_back_inside() {
-        // окно 1180×900 центрировано на экране 1366×768: верхний край на −116
-        let inside = area(0, 0, 1366, 728);
-        assert_eq!(inside_area((93, -116), (1180, 699), &inside), (93, 0));
-    }
-
-    #[test]
-    fn window_below_the_work_area_is_pulled_up() {
-        let inside = area(0, 0, 1366, 728);
-        assert_eq!(inside_area((93, 728), (1180, 699), &inside), (93, 29));
-    }
-
-    #[test]
-    fn second_monitor_offsets_are_respected() {
-        let right = area(1920, 40, 1920, 1040);
-        assert_eq!(inside_area((5000, 3000), (1180, 900), &right), (2660, 180));
-    }
-}
-
 // ------------------------------------------------------------- вход ------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -635,4 +596,45 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while building tauri application");
+}
+
+// ------------------------------------------------------------ тесты ------
+
+#[cfg(test)]
+mod window_fit_tests {
+    use super::inside_area;
+    use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize};
+
+    fn area(x: i32, y: i32, width: u32, height: u32) -> PhysicalRect<i32, u32> {
+        PhysicalRect {
+            position: PhysicalPosition::new(x, y),
+            size: PhysicalSize::new(width, height),
+        }
+    }
+
+    #[test]
+    fn window_inside_the_work_area_stays_where_it_is() {
+        // высота окна 699 оставляет ему не больше 29 px отступа сверху
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, 12), (1180, 699), &inside), (93, 12));
+    }
+
+    #[test]
+    fn window_centred_by_a_larger_height_is_pulled_back_inside() {
+        // окно 1180×900 центрировано на экране 1366×768: верхний край на −116
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, -116), (1180, 699), &inside), (93, 0));
+    }
+
+    #[test]
+    fn window_below_the_work_area_is_pulled_up() {
+        let inside = area(0, 0, 1366, 728);
+        assert_eq!(inside_area((93, 728), (1180, 699), &inside), (93, 29));
+    }
+
+    #[test]
+    fn second_monitor_offsets_are_respected() {
+        let right = area(1920, 40, 1920, 1040);
+        assert_eq!(inside_area((5000, 3000), (1180, 900), &right), (2660, 180));
+    }
 }
