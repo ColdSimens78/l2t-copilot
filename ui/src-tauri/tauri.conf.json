@@ -11,12 +11,12 @@
   "app": {
     "windows": [
       {
-        "title": "L2T SPIKE",
+        "title": "L2T Cockpit",
         "width": 1100,
         "height": 760,
         "resizable": true,
         "fullscreen": false,
-        "url": "spike.html",
+        "url": "index.html",
         "dragDropEnabled": true
       }
     ],
