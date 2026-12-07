@@ -401,18 +401,37 @@ pub struct AcceptanceStats {
 
 // ------------------------------------------------------- Mix (C8, v0.3) ----
 
-/// Тип предложения микса (v0.3, C8; словарь ui-mix-assistant-v0 §2).
+/// Тип предложения микса (v0.3, C8; словарь ui-mix-assistant-v0 §2;
+/// v0.4 C10 добавляет mute_check — диагностика живой сессии).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MixProposalKind {
-    /// Гейн-баланс: громкость трека к LUFS-балансу с лупом.
+    /// Гейн-баланс: громкость трека к LUFS-балансу с лупом (по bounce)
+    /// или к медиане разброса треков (по сессии).
     GainBalance,
     /// Разворот стерео: трек в центре при скученности в mid-полосе.
     PanSplit,
-    /// Ссылка на P-Master экспорт с целью (через apply_mix не применяется).
+    /// Ссылка на P-Master экспорт с целью (не применяется через apply_mix).
     MasterTarget,
     /// Диагностика фазы (без применения).
     PhaseCheck,
+    /// Диагностика живой сессии (v0.4, C10): трек заглушен / активен solo
+    /// (без применения — проверить руками в SoundCraft).
+    MuteCheck,
+}
+
+/// Источник предложений (v0.4, C10): анализ bounce-файла или живая
+/// сессия (без bounce — LUFS/MASTER-карточки не рождаются).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MixSource {
+    /// По bounce-файлу (v0.3 путь, mix_suggest).
+    #[default]
+    #[serde(rename = "bounce")]
+    Bounce,
+    /// По живой сессии (v0.4, mix_suggest_session) — бейдж «по сессии».
+    #[serde(rename = "session")]
+    Session,
 }
 
 /// Целевой трек предложения.
@@ -470,6 +489,10 @@ pub struct MixProposal {
     /// есть, без сверки.
     #[serde(default)]
     pub fingerprint: Option<String>,
+    /// Источник карточки (v0.4, C10): bounce-анализ или живая сессия —
+    /// бейдж панели. Отсутствие поля (старый провод) = bounce.
+    #[serde(default)]
+    pub mode: MixSource,
 }
 
 /// Сводка микса на момент mix_suggest.
@@ -481,10 +504,16 @@ pub struct MixSummary {
     pub targets: BTreeMap<String, f64>,
 }
 
-/// Выход mix_suggest (v0.3, C8).
+/// Выход mix_suggest / mix_suggest_session (v0.3, C8 + v0.4, C10).
+/// `mode` — источник всего списка (бейдж «по bounce» / «по сессии»).
+/// `summary` — Some только для bounce-режима: по сессии LUFS нет (его
+/// не бывает без bounce), и формулы не врут о данных — панель рендерит
+/// сводку из живого snapshot.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MixSuggestions {
-    pub summary: MixSummary,
+    #[serde(default)]
+    pub mode: MixSource,
+    pub summary: Option<MixSummary>,
     pub suggestions: Vec<MixProposal>,
 }
 
@@ -808,6 +837,7 @@ mod tests {
             confidence: 0.6,
             source: "l2t-core: mix_snapshot + analyzer compare".into(),
             fingerprint: Some("0123abcd".into()),
+            mode: MixSource::Bounce,
         };
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["id"], serde_json::json!("mix-1-0"));
@@ -817,11 +847,12 @@ mod tests {
         assert_eq!(v["metrics"]["lufs_delta"], serde_json::json!(1.5));
         assert_eq!(v["metrics"]["true_peak"], serde_json::json!(-4.35));
         assert_eq!(v["fingerprint"], serde_json::json!("0123abcd"), "R7");
+        assert_eq!(v["mode"], serde_json::json!("bounce"), "v0.4");
         let back: MixProposal = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
 
-        // обратная совместимость v0.3: провод без fingerprint (старый
-        // клиент) читается — сверки не будет, применение как раньше
+        // обратная совместимость v0.3: провод без fingerprint и mode
+        // (старый клиент) читается — сверки и бейджа не будет
         let legacy: MixProposal = serde_json::from_value(serde_json::json!({
             "id": "mix-legacy", "target": {"track_id": 7, "track_name": "Bass"},
             "kind": "pan_split", "current": {"volume_db": null, "pan": 0.0},
@@ -830,6 +861,7 @@ mod tests {
             "confidence": 0.5, "source": "l2t-core"
         })).unwrap();
         assert_eq!(legacy.fingerprint, None, "отсутствие fp — легально (serde default)");
+        assert_eq!(legacy.mode, MixSource::Bounce, "отсутствие mode — bounce по умолчанию");
     }
 
     /// v0.3 (C8): типы предложений на проводе — snake_case.
@@ -840,9 +872,44 @@ mod tests {
             (MixProposalKind::PanSplit, "pan_split"),
             (MixProposalKind::MasterTarget, "master_target"),
             (MixProposalKind::PhaseCheck, "phase_check"),
+            (MixProposalKind::MuteCheck, "mute_check"),
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(wire));
         }
+    }
+
+    /// v0.4 (C10): MixSuggestions несёт источник списка; summary —
+    /// nullable (по сессии LUFS нет, сводка рендерится из живого
+    /// snapshot); bounce-форма провода не меняется.
+    #[test]
+    fn mix_suggestions_mode_and_nullable_summary() {
+        let suggestions = |mode: MixSource, summary: Option<MixSummary>| {
+            serde_json::to_value(MixSuggestions {
+                mode,
+                summary,
+                suggestions: vec![],
+            })
+            .unwrap()
+        };
+        let session = suggestions(MixSource::Session, None);
+        assert_eq!(session["mode"], serde_json::json!("session"));
+        assert!(session["summary"].is_null(), "по сессии LUFS нет — сводки нет");
+        // bounce-форма провода не изменилась (старый клиент читает)
+        let bounce = suggestions(
+            MixSource::Bounce,
+            Some(MixSummary {
+                bounce_lufs: -15.5,
+                loop_lufs: -15.5,
+                targets: Default::default(),
+            }),
+        );
+        assert_eq!(bounce["mode"], serde_json::json!("bounce"));
+        assert_eq!(bounce["summary"]["bounce_lufs"], serde_json::json!(-15.5));
+        // старый провод без mode читается как bounce (serde default)
+        let legacy: MixSuggestions =
+            serde_json::from_value(serde_json::json!({"summary": null, "suggestions": []}))
+                .unwrap();
+        assert_eq!(legacy.mode, MixSource::Bounce);
     }
 
     /// v0.3 (C7): rate — null, когда решённых записей нет (честный

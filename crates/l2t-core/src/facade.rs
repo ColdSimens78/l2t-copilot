@@ -23,7 +23,7 @@ use crate::contract::{
     AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState, ExportTrackOutput,
     LoudnessSource, MasteringApplied, MasteringReport, MasteringVerdict, MasterTarget,
     MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal, MixProposalKind,
-    MixProposed, MixSuggestions, MixSummary, MixTarget, Part, SelfCheckReport, Suggestion,
+    MixProposed, MixSource, MixSuggestions, MixSummary, MixTarget, Part, SelfCheckReport, Suggestion,
     SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 use crate::error::{CoreError, CoreResult};
@@ -843,6 +843,7 @@ impl CockpitCore {
                 confidence: s.confidence,
                 source: "l2t-core: mix_snapshot + analyzer compare".into(),
                 fingerprint: Some(fingerprint.clone()),
+                mode: MixSource::Bounce,
             })
             .collect();
         let mut targets = std::collections::BTreeMap::new();
@@ -850,11 +851,68 @@ impl CockpitCore {
         targets.insert("apple".into(), round2(APPLE_LUFS - bounce_lufs));
         targets.insert("loop".into(), round2(loop_xray.lufs - bounce_lufs));
         Ok(MixSuggestions {
-            summary: MixSummary {
+            mode: MixSource::Bounce,
+            summary: Some(MixSummary {
                 bounce_lufs: round2(bounce_lufs),
                 loop_lufs: round2(loop_xray.lufs),
                 targets,
-            },
+            }),
+            suggestions,
+        })
+    }
+
+    /// **Предложения по живой сессии** (v0.4, C10): карточки из
+    /// `mix_snapshot` — без bounce и без LUFS (его нет без bounce, и
+    /// формулы не врут о данных: абсолютных MASTER/LUFS-карточек не
+    /// рождается). Только относительное: разброс громкостей треков,
+    /// скученность центра, mute/solo-диагностика. Предусловия: эталон
+    /// лупа жив (C11 — иначе bounded) и движок поднят. Отпечаток R7
+    /// ставится так же — устаревание защищено в обоих источниках.
+    pub async fn mix_suggest_session(&mut self) -> CoreResult<MixSuggestions> {
+        if self.loop_reference().is_none() {
+            return Err(CoreError::Tool {
+                tool: "mix_suggest_session".into(),
+                message: "эталон сессии окна не хранится — переанализируй луп".into(),
+            });
+        }
+        let snapshot = self.mix_snapshot().await;
+        if snapshot.get("engine") != Some(&json!("up")) {
+            return Err(CoreError::Tool {
+                tool: "mix_suggest_session".into(),
+                message: "движок SoundCraft не подключён — снимок микса недоступен".into(),
+            });
+        }
+        let tracks = tracks_from_snapshot(&snapshot);
+        let fingerprint = mix_fingerprint(&snapshot);
+        let stamp = now_ms();
+        let suggestions = plan_session_proposals(&tracks)
+            .into_iter()
+            .enumerate()
+            .map(|(i, s)| MixProposal {
+                id: format!("session-{stamp}-{i}"),
+                target: MixTarget { track_id: s.track_id, track_name: s.track_name },
+                kind: s.kind,
+                current: MixCurrent {
+                    volume_db: s.current_volume_db,
+                    pan: s.current_pan,
+                },
+                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
+                delta_display: s.delta_display,
+                rationale: s.rationale,
+                metrics: MixMetrics {
+                    lufs_delta: None,
+                    band_delta: None,
+                    true_peak: None,
+                },
+                confidence: s.confidence,
+                source: "l2t-core: живая сессия (mix_snapshot, по сессии)".into(),
+                fingerprint: Some(fingerprint.clone()),
+                mode: MixSource::Session,
+            })
+            .collect();
+        Ok(MixSuggestions {
+            mode: MixSource::Session,
+            summary: None,
             suggestions,
         })
     }
@@ -1636,6 +1694,8 @@ struct TrackLevel {
     volume_db: Option<f64>,
     /// Пан в моно-семантике: первый элемент массива snapshot'а.
     pan: Option<f64>,
+    mute: bool,
+    solo: bool,
 }
 
 /// Эффективный пан из массива движка (R11): моно `[v]` — само значение;
@@ -1724,6 +1784,8 @@ fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
                             .get("pan")
                             .and_then(Value::as_array)
                             .and_then(|a| effective_pan(a)),
+                        mute: t.get("mute").and_then(Value::as_bool).unwrap_or(false),
+                        solo: t.get("solo").and_then(Value::as_bool).unwrap_or(false),
                     })
                 })
                 .collect()
@@ -1747,6 +1809,154 @@ struct MixSeed {
     band_delta: Option<f64>,
     true_peak: Option<f64>,
     confidence: f64,
+}
+
+/// Эвристика живой сессии (v0.4, C10 — детерминированная, без LUFS:
+/// LUFS есть только у bounce, и формулы не врут о данных):
+/// 1) разброс громкостей нет-мастер треков ≥ 6 дБ — гейн-предложение
+///    аутлаеру (дальше всех от медианы) в сторону медианы;
+/// 2) в центре ≥ 2 нет-мастер треков — pan_split громчейшему
+///    (сторона по чётности id, как в bounce-ветке);
+/// 3) mute/solo-диагностика — факт из снимка, высокий confidence:
+///    заглушенный трек / активный solo (слышна только эта партия).
+fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
+    let mut seeds = Vec::new();
+    let non_master: Vec<&TrackLevel> =
+        tracks.iter().filter(|t| t.kind != "master").collect();
+
+    // 1) разброс громкостей (медиана по слышимым громкостям)
+    let mut vols: Vec<f64> =
+        non_master.iter().filter_map(|t| t.volume_db).collect();
+    vols.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if vols.len() >= 2 {
+        let spread = round2(vols[vols.len() - 1] - vols[0]);
+        let median = vols[(vols.len() - 1) / 2];
+        if spread >= 6.0 {
+            let outlier = non_master.iter().fold(None::<&TrackLevel>, |acc, t| {
+                match (acc, t.volume_db) {
+                    (None, Some(_)) => Some(t),
+                    (Some(best), Some(v)) => {
+                        let db = best.volume_db.unwrap_or(0.0);
+                        if (db - median).abs() < (v - median).abs() {
+                            Some(t)
+                        } else {
+                            acc
+                        }
+                    }
+                    _ => acc,
+                }
+            });
+            if let Some(t) = outlier {
+                let v = t.volume_db.unwrap_or(median);
+                let delta = round2(median - v);
+                if delta.abs() >= 0.5 {
+                    seeds.push(MixSeed {
+                        kind: MixProposalKind::GainBalance,
+                        track_id: t.id,
+                        track_name: t.name.clone(),
+                        current_volume_db: t.volume_db,
+                        current_pan: t.pan,
+                        delta_db: Some(delta),
+                        pan: None,
+                        delta_display: format!("{delta:+.1} дБ"),
+                        rationale: format!(
+                            "разброс громкостей {spread:.1} дБ по {} трекам: {} дальше всех от медианы {median:.1} дБ",
+                            vols.len(),
+                            t.name
+                        ),
+                        lufs_delta: None,
+                        band_delta: None,
+                        true_peak: None,
+                        confidence: round2(
+                            (0.5 + 0.05 * spread.min(5.0)).min(0.75),
+                        ),
+                    });
+                }
+            }
+        }
+    }
+
+    // 2) скученность центра: ≥ 2 центральных нет-мастер треков
+    let center: Vec<&TrackLevel> = non_master
+        .iter()
+        .copied()
+        .filter(|t| t.pan.map(|p| p.abs() < 0.05).unwrap_or(false))
+        .collect();
+    if center.len() >= 2 {
+        let loudest = center.iter().fold(None::<&TrackLevel>, |acc, t| {
+            match (acc, t.volume_db) {
+                (None, _) => Some(t),
+                (Some(best), Some(v)) => {
+                    match best.volume_db {
+                        Some(a) if a >= v => acc,
+                        _ => Some(t),
+                    }
+                }
+                _ => acc,
+            }
+        });
+        if let Some(t) = loudest {
+            let pan = if t.id % 2 == 0 { 0.4 } else { -0.4 };
+            let side = if pan < 0.0 { "L" } else { "R" };
+            seeds.push(MixSeed {
+                kind: MixProposalKind::PanSplit,
+                track_id: t.id,
+                track_name: t.name.clone(),
+                current_volume_db: t.volume_db,
+                current_pan: t.pan,
+                delta_db: None,
+                pan: Some(pan),
+                delta_display: format!("центр → {side} {:.1}", pan.abs()),
+                rationale: format!(
+                    "центр скучен: {} треков без пана в живой сессии",
+                    center.len()
+                ),
+                lufs_delta: None,
+                band_delta: None,
+                true_peak: None,
+                confidence: 0.5,
+            });
+        }
+    }
+
+    // 3) mute/solo-диагностика: факт из снимка (confidence высокий)
+    for t in &non_master {
+        if t.mute {
+            seeds.push(MixSeed {
+                kind: MixProposalKind::MuteCheck,
+                track_id: t.id,
+                track_name: t.name.clone(),
+                current_volume_db: t.volume_db,
+                current_pan: t.pan,
+                delta_db: None,
+                pan: None,
+                delta_display: "заглушён".into(),
+                rationale: "трек заглушен в живой сессии — проверь, задумано ли".into(),
+                lufs_delta: None,
+                band_delta: None,
+                true_peak: None,
+                confidence: 0.9,
+            });
+        }
+        if t.solo {
+            seeds.push(MixSeed {
+                kind: MixProposalKind::MuteCheck,
+                track_id: t.id,
+                track_name: t.name.clone(),
+                current_volume_db: t.volume_db,
+                current_pan: t.pan,
+                delta_db: None,
+                pan: None,
+                delta_display: "solo".into(),
+                rationale: "solo активен — слышна только эта партия".into(),
+                lufs_delta: None,
+                band_delta: None,
+                true_peak: None,
+                confidence: 0.9,
+            });
+        }
+    }
+    seeds
 }
 
 /// Эвристика v0 (детерминированная, честно скромная):
@@ -2092,7 +2302,98 @@ mod tests {
             kind: kind.into(),
             volume_db,
             pan,
+            mute: false,
+            solo: false,
         }
+    }
+
+    fn tl_muted(id: u64, name: &str, kind: &str, volume_db: Option<f64>) -> TrackLevel {
+        let mut t = tl(id, name, kind, volume_db, Some(0.0));
+        t.mute = true;
+        t
+    }
+
+    fn tl_solo(id: u64, name: &str, kind: &str, volume_db: Option<f64>) -> TrackLevel {
+        let mut t = tl(id, name, kind, volume_db, Some(0.0));
+        t.solo = true;
+        t
+    }
+
+    /// C10 (по сессии): разброс громкостей ≥ 6 дБ — гейн-предложение
+    /// аутлаеру в сторону медианы; LUFS/MASTER-карточек не рождается
+    /// (данных нет — формулы не врут).
+    #[test]
+    fn session_plan_gain_from_spread_toward_median() {
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-2.0), Some(0.0)),
+            tl(12, "Keys", "instrument", Some(-11.0), Some(0.0)),
+            tl(15, "Pad", "audio", Some(-6.0), None),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let seeds = plan_session_proposals(&tracks);
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("гейн-предложение аутлаеру");
+        // медиана громкостей [−11, −6, −2] = −6; аутлаер Keys (5 дБ от медианы)
+        assert_eq!(g.track_id, 12);
+        assert_eq!(g.delta_db, Some(5.0), "к медиане");
+        assert!(g.confidence >= 0.5 && g.confidence <= 0.75);
+        // честная граница: LUFS/MASTER не рождаются без bounce
+        assert!(seeds.iter().all(|s| s.kind != MixProposalKind::MasterTarget));
+        assert_eq!(g.lufs_delta, None, "LUFS-метрик по сессии нет");
+    }
+
+    /// C10: скученность центра ≥ 2 — pan_split громчейшему центральному
+    /// (сторона по чётности id), без band-порога — по сессии скученность
+    /// видна прямо по снимку.
+    #[test]
+    fn session_plan_pan_split_on_center_crowd() {
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-3.0), Some(0.0)),
+            tl(15, "Pad", "audio", Some(-4.0), Some(0.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let seeds = plan_session_proposals(&tracks);
+        let p = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::PanSplit)
+            .expect("pan_split по сессии");
+        assert_eq!(p.track_id, 7);
+        assert_eq!(p.pan, Some(-0.4));
+    }
+
+    /// C10: mute/solo-диагностика — карточка на каждый аномальный трек,
+    /// высокий confidence (факт из снимка, не эвристика).
+    #[test]
+    fn session_plan_flags_muted_and_solo_tracks() {
+        let tracks = vec![
+            tl_muted(9, "Hats", "audio", Some(-8.0)),
+            tl_solo(12, "Keys", "instrument", Some(-6.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        let seeds = plan_session_proposals(&tracks);
+        let muted: Vec<&MixSeed> =
+            seeds.iter().filter(|s| s.delta_display == "заглушён").collect();
+        assert_eq!(muted.len(), 1);
+        assert_eq!(muted[0].track_id, 9);
+        assert_eq!(muted[0].kind, MixProposalKind::MuteCheck);
+        assert_eq!(muted[0].confidence, 0.9, "факт снимка — не эвристика");
+        let solo: Vec<&MixSeed> =
+            seeds.iter().filter(|s| s.delta_display == "solo").collect();
+        assert_eq!(solo.len(), 1);
+        assert_eq!(solo[0].track_id, 12);
+    }
+
+    /// C10: сбалансированная сессия без аномалий — честное «пусто».
+    #[test]
+    fn session_plan_empty_when_balanced_and_clean() {
+        let tracks = vec![
+            tl(7, "Bass", "instrument", Some(-5.0), Some(-0.3)),
+            tl(12, "Keys", "instrument", Some(-6.0), Some(0.0)),
+            tl(28, "Master 1", "master", Some(0.0), None),
+        ];
+        assert!(plan_session_proposals(&tracks).is_empty());
     }
 
     /// R7: отпечаток детерминирован, не зависит от порядка треков и

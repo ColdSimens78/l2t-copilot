@@ -1054,17 +1054,18 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
     let raw = ws.join("mix-raw.wav");
     core.bounce_engine(&raw).await.expect("bounce демо");
     let sug = core.mix_suggest(&raw).await.expect("mix_suggest");
+    let summary = sug.summary.as_ref().expect("bounce-режим несёт сводку");
     assert!(
-        (sug.summary.loop_lufs - loop_ref.lufs).abs() < 0.3,
+        (summary.loop_lufs - loop_ref.lufs).abs() < 0.3,
         "loop_lufs из эталона: {}",
-        sug.summary.loop_lufs
+        summary.loop_lufs
     );
     assert!(
-        (sug.summary.bounce_lufs + 19.37).abs() < 0.3,
+        (summary.bounce_lufs + 19.37).abs() < 0.3,
         "bounce LUFS: {}",
-        sug.summary.bounce_lufs
+        summary.bounce_lufs
     );
-    assert!(sug.summary.targets.contains_key("loop"));
+    assert!(summary.targets.contains_key("loop"));
     let gain = sug
         .suggestions
         .iter()
@@ -1369,6 +1370,86 @@ async fn import_track_passthrough_copies_outside_files() {
     let err = core2.import_mid(&mid).await.unwrap_err();
     assert!(err.to_string().contains("движок"), "got: {err}");
     core2.shutdown().await;
+    core.shutdown().await;
+}
+
+
+/// C10: mix_suggest_session без bounce — карточки из живого снимка:
+/// mute трека отражается предложением сразу, эталон-нет → bounded.
+#[tokio::test]
+async fn mix_suggest_session_reflects_live_session() {
+    let engine_bin = resolve_soundcraft().command;
+    if !engine_bin.is_file() {
+        eprintln!("SKIP: soundcraft-cli не найден");
+        return;
+    }
+    let ws = tempfile_staging("c10");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        args: vec![
+            "mcp".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let broken = ServerConfig {
+        name: "audio-analyzer",
+        command: PathBuf::from("/nonexistent/mcp-server"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let example_mid = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/minor_piano_strings_title.mid");
+    let mut core = CockpitCore::connect_in(broken.clone(), broken, ws.join("staging")).await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+
+    // эталон-нет (анализатора нет, analyze_loop не звался) — bounded
+    let err = core.mix_suggest_session().await.unwrap_err();
+    assert!(err.to_string().contains("эталон сессии окна не хранится"), "got: {err}");
+
+    // C11: пишем loop_ref вручную (симуляция «луп анализировали вчера»)
+    // — предусловие снято без bounce и без анализатора
+    l2t_core::staging::loop_ref_write(&ws.join("staging"), "/ws/loop.wav").unwrap();
+    let sug = core.mix_suggest_session().await.expect("session suggestions");
+    assert_eq!(sug.mode, l2t_core::contract::MixSource::Session);
+    assert!(sug.summary.is_none(), "по сессии LUFS нет — сводки нет");
+    assert!(sug.suggestions.is_empty(), "пустая сессия — пусто честно");
+
+    // дорожки для диагностики — импорт своих файлов (C9, вне workspace)
+    let outside_mid = std::path::PathBuf::from("/var/tmp/l2t-c10-melody.mid");
+    std::fs::copy(&example_mid, &outside_mid).expect("копия .mid вне workspace");
+    let imported = core.import_mid(&outside_mid).await.expect("import_mid");
+    let track_id = imported["tracks"][0]
+        .as_u64()
+        .expect("tracks[0] в ответе движка");
+
+    // mute трека отражается диагностикой без bounce
+    core.mix_mute(Some(&[track_id]), true).await.expect("mute");
+    let sug2 = core.mix_suggest_session().await.expect("session после mute");
+    assert!(
+        sug2.suggestions.iter().any(|p| p.kind == MixProposalKind::MuteCheck
+            && p.target.track_id == track_id),
+        "mute-диагностика: {sug2:?}"
+    );
+    // отпечаток R7 на карточках сессии
+    assert!(
+        sug2.suggestions.iter().all(|p| p.fingerprint.is_some()),
+        "fp обязателен"
+    );
+    // снимем mute — диагностика уходит (без bounce, живой snapshot)
+    core.mix_mute(Some(&[track_id]), false).await.expect("unmute");
+    let sug3 = core.mix_suggest_session().await.expect("session после unmute");
+    assert!(
+        !sug3.suggestions.iter().any(|p| p.target.track_id == track_id
+            && p.delta_display == "заглушён"),
+        "после unmute диагностика уходит: {sug3:?}"
+    );
     core.shutdown().await;
 }
 
