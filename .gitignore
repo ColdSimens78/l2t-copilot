@@ -16,6 +16,9 @@ venv/
 target/
 **/*.rs.bk
 
+# --- Node/pnpm (ui/) ---
+node_modules/
+
 # --- Секреты и окружение ---
 .env
 .env.*
