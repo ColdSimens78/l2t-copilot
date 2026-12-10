@@ -184,44 +184,52 @@ export function PartChannel({ part }: { part: PartId }) {
         ? "Не удалось передать в сессию"
         : "Не удалось отклонить";
 
+  // бейдж решения и ссылки канала живут в ряду жестов: шапка карточки всегда
+  // одна строка, и карточка не меняет высоту в момент решения
+  const decidedBadge =
+    decision === "accepted" ? (
+      <Badge className="border-success/40 bg-success/15 text-success max-w-36 truncate" variant="outline">
+        в сессии{shown?.tracks ? ` · ${shown.tracks}` : ""}
+      </Badge>
+    ) : decision === "rejected" ? (
+      <Badge className="text-muted-foreground" variant="outline">
+        отклонено
+      </Badge>
+    ) : null;
+  const asideLinks = (
+    <>
+      {decision === "accepted" ? (
+        <button
+          className="text-primary shrink-0 text-[10px] underline"
+          onClick={() => setAiTab("mix")}
+          title="ИИ измерит баланс микса и предложит движения ручек"
+          type="button"
+        >
+          → Микс
+        </button>
+      ) : null}
+      {decidedTotal > 0 ? (
+        <button
+          className="text-muted-foreground shrink-0 font-mono text-[10px] underline"
+          onClick={() => setAiTab("stats")}
+          title="Принято из решённых версий канала — открыть Статистику"
+          type="button"
+        >
+          {decidedAccepted}/{decidedTotal}
+        </button>
+      ) : null}
+    </>
+  );
+
   return (
     <section
       aria-busy={busy}
       className={cn("rounded-xl border p-2 transition-colors", pulsing && "border-warning/60")}
     >
-      <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <header className="flex items-center gap-2">
         <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: spec.color }} />
-        <h3 className="text-card-foreground text-sm leading-none font-semibold">{spec.label}</h3>
-        {shown ? <span className="text-muted-foreground font-mono text-[11px]">v{version}</span> : null}
-        {decision === "accepted" ? (
-          <Badge className="border-success/40 bg-success/15 text-success max-w-36 truncate" variant="outline">
-            в сессии{shown?.tracks ? ` · ${shown.tracks}` : ""}
-          </Badge>
-        ) : decision === "rejected" ? (
-          <Badge className="text-muted-foreground" variant="outline">
-            отклонено
-          </Badge>
-        ) : null}
-        {decision === "accepted" ? (
-          <button
-            className="text-primary shrink-0 text-[10px] underline"
-            onClick={() => setAiTab("mix")}
-            title="ИИ измерит баланс микса и предложит движения ручек"
-            type="button"
-          >
-            → Микс
-          </button>
-        ) : null}
-        {decidedTotal > 0 ? (
-          <button
-            className="text-muted-foreground shrink-0 font-mono text-[10px] underline"
-            onClick={() => setAiTab("stats")}
-            title="Принято из решённых версий канала — открыть Статистику"
-            type="button"
-          >
-            {decidedAccepted}/{decidedTotal}
-          </button>
-        ) : null}
+        <h3 className="text-card-foreground shrink-0 text-sm leading-none font-semibold">{spec.label}</h3>
+        {shown ? <span className="text-muted-foreground shrink-0 font-mono text-[11px]">v{version}</span> : null}
         <span
           className="text-muted-foreground ml-auto shrink-0 font-mono text-[11px]"
           title="Темп и тональность партий: сессия движка, пока её нет — Loop X-Ray"
@@ -288,7 +296,9 @@ export function PartChannel({ part }: { part: PartId }) {
           />
           <SuggestionActions
             accept={accept}
+            aside={asideLinks}
             busy={busy}
+            decided={decidedBadge}
             play={play}
             playing={playing}
             regenerate={again}
