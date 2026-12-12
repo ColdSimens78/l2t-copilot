@@ -13,8 +13,9 @@
 use std::path::PathBuf;
 
 use l2t_core::contract::{
-    AcceptanceStats, ApplyMixInput, ImportTrackInput, MixApplyResult, MixMuteInput,
-    MixProposal, MixProposalKind, MixSource, MixSuggestInput, MixTarget,
+    AcceptanceStats, ApplyMixInput, GetChainsInput, ImportTrackInput, InsertBypassInput,
+    InsertParamInput, InsertParamsInput, InsertPluginInput, InsertRemoveInput, MixApplyResult,
+    MixMuteInput, MixProposal, MixProposalKind, MixSource, MixSuggestInput, MixTarget,
 };
 use app_lib::commands;
 use l2t_core::CockpitCore;
@@ -124,9 +125,72 @@ async fn v03_commands_respond_from_tauri_shell() {
     .unwrap_err();
     assert!(err.contains("движок"), "got: {err}");
     let err = commands::import_mid(
+        handle.clone(),
+        state.clone(),
+        ImportTrackInput { path: "/var/tmp/l2t-shell.mid".into() },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+
+    // C12: master-словарь — bounded-ошибки движка сквозь шелл
+    let err = commands::insert_plugin(
+        handle.clone(),
+        state.clone(),
+        InsertPluginInput {
+            track: "Master 1".into(),
+            plugin: "eq_7band".into(),
+            slot: Some(5),
+            params: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+    let err = commands::get_chains(
+        state.clone(),
+        GetChainsInput { track: "Master 1".into() },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "get_chains bounded: {err}");
+    let err = commands::insert_remove(
+        handle.clone(),
+        state.clone(),
+        InsertRemoveInput { track: "Master 1".into(), slot: 3 },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+    let err = commands::insert_bypass(
+        handle.clone(),
+        state.clone(),
+        InsertBypassInput { track: "Master 1".into(), slot: 0, on: true },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+    let err = commands::insert_param(
+        handle.clone(),
+        state.clone(),
+        InsertParamInput {
+            track: "Master 1".into(),
+            slot: 0,
+            param: "threshold".into(),
+            value: -3.0,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "got: {err}");
+    let err = commands::insert_params(
         handle,
         state,
-        ImportTrackInput { path: "/var/tmp/l2t-shell.mid".into() },
+        InsertParamsInput {
+            track: "Master 1".into(),
+            slot: 0,
+            params: [("__k".to_string(), serde_json::json!(1.0))].into_iter().collect(),
+        },
     )
     .await
     .unwrap_err();

@@ -356,6 +356,81 @@ pub struct ImportTrackInput {
     pub path: String,
 }
 
+// --------------------------------------- Master-словарь (C12, v0.4.x) ----
+
+/// Входы master-словаря (v0.4.x, C12): passthrough движковых mix.insert*
+/// поверх живой сессии. slot — числовой 0..9 (буквенные a..j и
+/// «instrument»-слот движка в v0 не покрываются). track — имя трека
+/// (движковые команды адресуют по имени, probe «Master 1»).
+
+/// Вставить плагин в свободный слот. params — ручки плагина; значения
+/// только числовые (движок отвергает не-числа — проверяется ядром).
+#[derive(Debug, Clone, Deserialize)]
+pub struct InsertPluginInput {
+    pub track: String,
+    pub plugin: String,
+    #[serde(default)]
+    pub slot: Option<u8>,
+    #[serde(default)]
+    pub params: Option<BTreeMap<String, Value>>,
+}
+
+/// Убрать плагин из слота.
+#[derive(Debug, Clone, Deserialize)]
+pub struct InsertRemoveInput {
+    pub track: String,
+    pub slot: u8,
+}
+
+/// Bypass-тумблер слота (A/B-прослушивание вставки).
+#[derive(Debug, Clone, Deserialize)]
+pub struct InsertBypassInput {
+    pub track: String,
+    pub slot: u8,
+    pub on: bool,
+}
+
+/// Правка одной ручки слота.
+#[derive(Debug, Clone, Deserialize)]
+pub struct InsertParamInput {
+    pub track: String,
+    pub slot: u8,
+    pub param: String,
+    pub value: f64,
+}
+
+/// Правка пачки ручек слота (значения только числовые).
+#[derive(Debug, Clone, Deserialize)]
+pub struct InsertParamsInput {
+    pub track: String,
+    pub slot: u8,
+    pub params: BTreeMap<String, Value>,
+}
+
+/// Вход get_chains: цепь вставок трека (track — имя трека).
+#[derive(Debug, Clone, Deserialize)]
+pub struct GetChainsInput {
+    pub track: String,
+}
+
+/// Слот цепи — verbatim из session.inspect (ключи движка: slot, plugin,
+/// bypass, params; урок C3 — формы движка не искажаем). params — словарь
+/// ручек плагина (самоописание, №8 §2) — источник pre-state для откатов.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InsertSlot {
+    pub slot: Value,
+    pub plugin: String,
+    pub bypass: bool,
+    pub params: Value,
+}
+
+/// Выход get_chains: цепь вставок трека.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InsertChains {
+    pub track: String,
+    pub slots: Vec<InsertSlot>,
+}
+
 /// Эталон лупа после рестарта ядра (v0.4, C11): analyze_loop пишет
 /// staging/loop_ref.json, новый CockpitCore на том же staging читает —
 /// S2/S6/[Микс] показывают «эталон: <луп> [переанализировать]».
@@ -690,6 +765,20 @@ mod tests {
         let x: MixSuggestInput =
             serde_json::from_value(serde_json::json!({"bounce_path": "/b.wav"})).unwrap();
         assert_eq!(x.bounce_path, "/b.wav");
+
+        // C12: дефолты опциональных полей insert_plugin; форма get_chains
+        let x: InsertPluginInput =
+            serde_json::from_value(serde_json::json!({"track": "Master 1", "plugin": "eq_7band"}))
+                .unwrap();
+        assert_eq!((x.slot, x.params), (None, None), "slot/params опциональны");
+        let x: InsertPluginInput = serde_json::from_value(serde_json::json!({
+            "track": "Master 1", "plugin": "eq_7band", "slot": 1,
+            "params": {"hpf_freq": 40.0}
+        })).unwrap();
+        assert_eq!(x.slot, Some(1));
+        let x: GetChainsInput =
+            serde_json::from_value(serde_json::json!({"track": "Master 1"})).unwrap();
+        assert_eq!(x.track, "Master 1");
 
         let x: MixMuteInput =
             serde_json::from_value(serde_json::json!({"tracks": [9], "on": true})).unwrap();

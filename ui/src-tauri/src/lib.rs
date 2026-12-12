@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 use l2t_core::contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
     BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus,
-    ImportTrackInput, MasterTarget, MixApplyResult, MixMuteInput, MixSuggestInput,
-    MixSuggestions, PartVersion,
+    GetChainsInput, ImportTrackInput, InsertBypassInput, InsertParamInput, InsertParamsInput,
+    InsertPluginInput, InsertRemoveInput, InsertChains, MasterTarget, MixApplyResult,
+    MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
     RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionUpdated,
     XRayReport,
 };
@@ -358,6 +359,100 @@ pub async fn import_mid<R: tauri::Runtime>(
     Ok(result)
 }
 
+/// Вставить плагин в свободный слот (v0.4.x, C12): занятый слот —
+/// bounded-ошибка (движок молча заменяет — правка через insert_params).
+#[tauri::command]
+pub async fn insert_plugin<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: InsertPluginInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .insert_plugin(&input.track, &input.plugin, input.slot, input.params.as_ref())
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Убрать плагин из слота (v0.4.x, C12).
+#[tauri::command]
+pub async fn insert_remove<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: InsertRemoveInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .insert_remove(&input.track, input.slot)
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Bypass-тумблер слота (v0.4.x, C12).
+#[tauri::command]
+pub async fn insert_bypass<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: InsertBypassInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .insert_bypass(&input.track, input.slot, input.on)
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Правка одной ручки слота (v0.4.x, C12).
+#[tauri::command]
+pub async fn insert_param<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: InsertParamInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .insert_param(&input.track, input.slot, &input.param, input.value)
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Правка пачки ручек слота (v0.4.x, C12).
+#[tauri::command]
+pub async fn insert_params<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: InsertParamsInput,
+) -> Result<Value, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .insert_params(&input.track, input.slot, &input.params)
+        .await
+        .map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Цепь вставок трека (v0.4.x, C12) — verbatim-слоты из inspect.
+#[tauri::command]
+pub async fn get_chains(
+    core: State<'_, Mutex<CockpitCore>>,
+    input: GetChainsInput,
+) -> Result<InsertChains, String> {
+    core.lock()
+        .await
+        .get_chains(&input.track)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 }
 
 // ------------------------------------------------------------- e2e ------
@@ -584,7 +679,13 @@ pub fn run() {
             commands::mix_mute,
             commands::get_acceptance_stats,
             commands::import_audio,
-            commands::import_mid
+            commands::import_mid,
+            commands::insert_plugin,
+            commands::insert_remove,
+            commands::insert_bypass,
+            commands::insert_param,
+            commands::insert_params,
+            commands::get_chains
         ])
         .setup(|app| {
             // Окно — не больше рабочей области экрана: до показа, без скачка размера

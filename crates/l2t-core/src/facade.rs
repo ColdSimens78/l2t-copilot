@@ -22,8 +22,9 @@ use crate::config::{resolve_audio_analyzer, resolve_midi_gen, ServerConfig};
 use crate::contract::{
     AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState, ExportTrackOutput,
     LoudnessSource, MasteringApplied, MasteringReport, MasteringVerdict, MasterTarget,
-    MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal, MixProposalKind,
-    MixProposed, MixSource, MixSuggestions, MixSummary, MixTarget, Part, SelfCheckReport, Suggestion,
+    InsertChains, InsertSlot, MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics,
+    MixProposal, MixProposalKind, MixProposed, MixSource, MixSuggestions, MixSummary, MixTarget,
+    Part, SelfCheckReport, Suggestion,
     SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 use crate::error::{CoreError, CoreResult};
@@ -776,7 +777,192 @@ impl CockpitCore {
         Ok(v)
     }
 
-    // ------------------------------------------------ Mix Assistant (C8) ----
+    // ---------------------------------------- Master-словарь (C12) ----
+
+    /// **Вставить плагин в свободный слот** (v0.4.x, C12): passthrough
+    /// `mix.insert`. Занятый слот — bounded-ошибка: движок молча ЗАМЕНЯЕТ
+    /// плагин в занятом слоте (проба v0.20.1), различение «вставить vs
+    /// править» остаётся в ядре (спека master §2). Ответ движка
+    /// `{plugin, slot, track}` → контракт `{slot, params_applied}`.
+    pub async fn insert_plugin(
+        &mut self,
+        track: &str,
+        plugin: &str,
+        slot: Option<u8>,
+        params: Option<&std::collections::BTreeMap<String, Value>>,
+    ) -> CoreResult<Value> {
+        validate_plugin(plugin)?;
+        if let Some(slot) = slot {
+            insert_slot_bounded(slot)?;
+        }
+        let chains = self.chains_of(track, "insert_plugin").await?;
+        if let Some(slot) = slot
+            && chains.iter().any(|s| s.slot == json!(slot))
+        {
+            return Err(CoreError::Tool {
+                tool: "insert_plugin".into(),
+                message: format!(
+                    "слот {slot} на {track:?} занят — для правки параметров используйте insert_params"
+                ),
+            });
+        }
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_plugin"))?;
+        let mut plugin_params = json!({"track": track, "plugin": plugin});
+        if let Some(slot) = slot {
+            plugin_params["slot"] = json!(slot);
+        }
+        if let Some(params) = params {
+            plugin_params["params"] = json!(params);
+        }
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            "insert_plugin",
+            json!({"command": "mix.insert", "params": plugin_params}),
+            self.call_timeout,
+        )
+        .await?;
+        let slot_out = v.get("slot").cloned().unwrap_or(Value::Null);
+        Ok(json!({
+            "slot": slot_out,
+            "params_applied": params.map(|m| json!(m)).unwrap_or(json!({})),
+        }))
+    }
+
+    /// **Убрать плагин из слота** (v0.4.x, C12): passthrough
+    /// `mix.insert_remove` (пустой слот — bounded-ошибка движка).
+    pub async fn insert_remove(&mut self, track: &str, slot: u8) -> CoreResult<Value> {
+        insert_slot_bounded(slot)?;
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_remove"))?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            "insert_remove",
+            json!({"command": "mix.insert_remove",
+                   "params": {"track": track, "slot": slot}}),
+            self.call_timeout,
+        )
+        .await?;
+        Ok(v)
+    }
+
+    /// **Bypass-тумблер слота** (v0.4.x, C12): A/B-прослушивание вставки.
+    pub async fn insert_bypass(&mut self, track: &str, slot: u8, on: bool) -> CoreResult<Value> {
+        insert_slot_bounded(slot)?;
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_bypass"))?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            "insert_bypass",
+            json!({"command": "mix.insert_bypass",
+                   "params": {"track": track, "slot": slot, "on": on}}),
+            self.call_timeout,
+        )
+        .await?;
+        Ok(v)
+    }
+
+    /// **Правка одной ручки слота** (v0.4.x, C12): passthrough
+    /// `mix.insert_param`; пустой слот — bounded-ошибка движка.
+    pub async fn insert_param(
+        &mut self,
+        track: &str,
+        slot: u8,
+        param: &str,
+        value: f64,
+    ) -> CoreResult<Value> {
+        insert_slot_bounded(slot)?;
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_param"))?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            "insert_param",
+            json!({"command": "mix.insert_param",
+                   "params": {"track": track, "slot": slot, "param": param, "value": value}}),
+            self.call_timeout,
+        )
+        .await?;
+        Ok(v)
+    }
+
+    /// **Правка пачки ручек слота** (v0.4.x, C12): значения только
+    /// числовые — движок отвергает не-числа, ядро проверяет раньше.
+    pub async fn insert_params(
+        &mut self,
+        track: &str,
+        slot: u8,
+        params: &std::collections::BTreeMap<String, Value>,
+    ) -> CoreResult<Value> {
+        insert_slot_bounded(slot)?;
+        params_numeric("insert_params", params)?;
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_params"))?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "execute",
+            "insert_params",
+            json!({"command": "mix.insert_params",
+                   "params": {"track": track, "slot": slot, "params": params}}),
+            self.call_timeout,
+        )
+        .await?;
+        Ok(v)
+    }
+
+/// Цепь вставок трека из inspect (внутреннее для get_chains и
+/// occupancy-чека insert_plugin). Движок не жив — bounded.
+    async fn chains_of(
+        &mut self,
+    track: &str,
+    command: &str,
+    ) -> CoreResult<Vec<InsertSlot>> {
+    let engine = self.engine.as_ref().ok_or_else(|| engine_off(command))?;
+    let (_, v) = call_logged(
+        &mut self.bus_log,
+        engine,
+        "inspect_session",
+            command,
+        json!({"detail": "full"}),
+        self.call_timeout,
+    )
+    .await?;
+    let t = v
+        .get("tracks")
+        .and_then(Value::as_array)
+        .and_then(|ts| ts.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(track)))
+        .ok_or_else(|| CoreError::Tool {
+            tool: command.into(),
+            message: format!("трек {track:?} не найден в сессии"),
+        })?;
+    Ok(t.get("inserts")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(|s| InsertSlot {
+                    slot: s.get("slot").cloned().unwrap_or(Value::Null),
+                    plugin: s.get("plugin").and_then(Value::as_str).unwrap_or("").into(),
+                    bypass: s.get("bypass").and_then(Value::as_bool).unwrap_or(false),
+                    params: s.get("params").cloned().unwrap_or(Value::Null),
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
+
+    /// **Цепь вставок трека** (v0.4.x, C12): verbatim-слоты из
+    /// `session.inspect {full}` — источник pre-state для UI-журнала
+    /// откатов (спека master §2: хранить дословно, урок C3).
+    pub async fn get_chains(&mut self, track: &str) -> CoreResult<InsertChains> {
+        let slots = self.chains_of(track, "get_chains").await?;
+        Ok(InsertChains { track: track.into(), slots })
+    }
+
+    /// **Предложения по живой сессии** (v0.4, C10): карточки из
 
     /// **Предложения микса** (v0.3, C8): композит штатных шагов — анализ
     /// bounce (LUFS + полосы, БЕЗ подмены эталона Self-Check) +
@@ -1721,6 +1907,92 @@ fn band_delta_db(bounce: f64, reference: f64) -> f64 {
     }
 }
 
+/// Каталог встроенных плагинов движка 0.20.1 (разведка №8 §2, 29 шт).
+/// Дрейф версий ловится движком: неизвестный id всё равно вернёт
+/// bounded-ошибку; каталог здесь — ранняя честная валидация.
+pub const PLUGIN_CATALOG: &[&str] = &[
+    "eq_1band",
+    "eq_7band",
+    "compressor",
+    "expander_gate",
+    "de_esser",
+    "maximizer",
+    "channel_strip",
+    "room_reverb",
+    "plate_reverb",
+    "auto_pan",
+    "chorus",
+    "flanger",
+    "phaser",
+    "ring_mod",
+    "saturator",
+    "lofi",
+    "rectifier",
+    "subharmonic",
+    "pitch_shifter",
+    "time_shift",
+    "gain",
+    "trim",
+    "invert",
+    "dc_offset_removal",
+    "signal_generator",
+    "dither",
+    "subtractive_synth",
+    "drum_synth",
+    "sampler",
+];
+
+/// Слот числовой 0..9 (буквенные a..j и instrument-слот движка в v0 не
+/// покрываются контрактом).
+fn insert_slot_bounded(slot: u8) -> CoreResult<()> {
+    if slot > 9 {
+        return Err(CoreError::Tool {
+            tool: "insert".into(),
+            message: format!("слот должен быть 0..9, получил {slot}"),
+        });
+    }
+    Ok(())
+}
+
+/// Значения params — только числа: движок отвергает не-числа, ядро
+/// проверяет раньше с внятным текстом.
+fn params_numeric(
+    tool: &str,
+    params: &std::collections::BTreeMap<String, serde_json::Value>,
+) -> CoreResult<()> {
+    for (k, v) in params {
+        if v.as_f64().is_none() {
+            return Err(CoreError::Tool {
+                tool: tool.into(),
+                message: format!(
+                    "параметр {k:?} должен быть числом (движок отвергает не-числа)"
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn validate_plugin(plugin: &str) -> CoreResult<()> {
+    if !PLUGIN_CATALOG.contains(&plugin) {
+        return Err(CoreError::Tool {
+            tool: "insert_plugin".into(),
+            message: format!(
+                "плагин {plugin:?} не в каталоге движка ({} встроенных, см. PLUGIN_CATALOG)",
+                PLUGIN_CATALOG.len()
+            ),
+        });
+    }
+    Ok(())
+}
+
+fn engine_off(tool: &str) -> CoreError {
+    CoreError::Tool {
+        tool: tool.into(),
+        message: "движок SoundCraft не подключён (см. get_mcp_slots / Screen 0)".into(),
+    }
+}
+
 /// Отпечаток уровневого состояния микса (v0.3.1, R7 — защита apply_mix
 /// от устаревания): детерминированный хеш проекции tracks — id, имя,
 /// тип, громкость, пан (семантика effective_pan), mute, solo — по
@@ -2293,6 +2565,31 @@ mod tests {
         broken.as_object_mut().unwrap().remove("lufs");
         let err = bounce_report(&broken).unwrap_err().to_string();
         assert!(err.contains("«lufs»"), "текст: {err}");
+    }
+
+    /// C12: каталог-валидация, границы слота, числовые params.
+    #[test]
+    fn c12_insert_validators_bounded() {
+        assert!(validate_plugin("eq_7band").is_ok());
+        assert!(validate_plugin("maximizer").is_ok());
+        let err = validate_plugin("not_a_plugin").unwrap_err();
+        assert!(err.to_string().contains("не в каталоге"), "got: {err}");
+        assert_eq!(PLUGIN_CATALOG.len(), 29, "разведка №8 §2: 29 встроенных");
+
+        assert!(insert_slot_bounded(0).is_ok());
+        assert!(insert_slot_bounded(9).is_ok());
+        let err = insert_slot_bounded(10).unwrap_err();
+        assert!(err.to_string().contains("0..9"), "got: {err}");
+
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("hpf_freq".to_string(), json!(40.0));
+        assert!(params_numeric("insert_params", &params).is_ok());
+        params.insert("hpf_on".to_string(), json!(true));
+        let err = params_numeric("insert_params", &params).unwrap_err();
+        assert!(
+            err.to_string().contains("должен быть числом"),
+            "движок отвергает не-числа — ядро ловит раньше: {err}"
+        );
     }
 
     fn tl(id: u64, name: &str, kind: &str, volume_db: Option<f64>, pan: Option<f64>) -> TrackLevel {

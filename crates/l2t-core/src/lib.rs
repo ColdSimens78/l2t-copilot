@@ -27,8 +27,10 @@ pub use config::{
 pub use contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
     BusLog, BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams,
-    ImportTrackInput, LoopRef, LoudnessSource, MasterTarget, MasteringApplied, MasteringReport,
-    MasteringVerdict, MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal,
+    GetChainsInput, ImportTrackInput, InsertBypassInput, InsertChains, InsertParamInput,
+    InsertParamsInput, InsertPluginInput, InsertRemoveInput, InsertSlot, LoopRef, LoudnessSource,
+    MasterTarget, MasteringApplied, MasteringReport, MasteringVerdict, MixApplied,
+    MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal,
     MixProposalKind, MixProposed, MixSource, MixSuggestInput, MixSuggestions, MixSummary,
     MixTarget,
     MixMuteInput, Note, Part, PartStats, PartVersion, RegenerateParams, RunSelfCheckInput,
@@ -36,5 +38,5 @@ pub use contract::{
     SILENCE_LUFS, SPOTIFY_LUFS,
 };
 pub use error::{CoreError, CoreResult};
-pub use facade::CockpitCore;
+pub use facade::{CockpitCore, PLUGIN_CATALOG};
 pub use preview::render_preview;

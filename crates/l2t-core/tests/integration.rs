@@ -1454,6 +1454,156 @@ async fn mix_suggest_session_reflects_live_session() {
 }
 
 
+/// C12: master-словарь на демо-сессии — get_chains видит maximizer
+/// verbatim (pre-state), insert_plugin в свободный слот, занятый слот
+/// bounded, insert_params правит ручки существующего, remove возвращает
+/// пустоту, плагин вне каталога — bounded.
+#[tokio::test]
+async fn master_chains_and_inserts_on_demo_session() {
+    use l2t_core::contract::{
+        GetChainsInput, InsertBypassInput, InsertPluginInput, InsertRemoveInput,
+    };
+    let engine_bin = resolve_soundcraft().command;
+    if !engine_bin.is_file() {
+        eprintln!("SKIP: soundcraft-cli не найден");
+        return;
+    }
+    let ws = tempfile_staging("c12");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        args: vec![
+            "mcp".into(),
+            "--demo".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(
+        ServerConfig {
+            name: "audio-analyzer",
+            command: PathBuf::from("/nonexistent/mcp-server"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ServerConfig {
+            name: "midi-gen",
+            command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ws.join("staging"),
+    )
+    .await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+    for _ in 0..100 {
+        if !core.get_bus_state().await.tracks.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+
+    // pre-state: цепь мастера — maximizer в слоте 0, params дословно
+    let chains = core.get_chains("Master 1").await.expect("get_chains");
+    assert_eq!(chains.track, "Master 1");
+    let maximizer = chains
+        .slots
+        .iter()
+        .find(|s| s.plugin == "maximizer")
+        .expect("демо-maximizer на мастере");
+    assert_eq!(maximizer.slot, serde_json::json!(0));
+    assert!(!maximizer.bypass);
+    assert!(
+        maximizer.params.get("ceiling").is_some(),
+        "pre-state дословно: {}",
+        maximizer.params
+    );
+
+    // плагин вне каталога — bounded до движка
+    let mut p = InsertPluginInput {
+        track: "Master 1".into(),
+        plugin: "not_a_plugin".into(),
+        slot: None,
+        params: None,
+    };
+    let err = core.insert_plugin(&p.track, &p.plugin, p.slot, p.params.as_ref()).await.unwrap_err();
+    assert!(err.to_string().contains("не в каталоге"), "got: {err}");
+
+    // слот вне 0..9 — bounded
+    let err = core.insert_remove("Master 1", 42).await.unwrap_err();
+    assert!(err.to_string().contains("0..9"), "got: {err}");
+
+    // занятый слот 0 — bounded (движок молча заменил бы — ядро отказывает)
+    p.plugin = "saturator".into();
+    p.slot = Some(0);
+    let err = core
+        .insert_plugin(&p.track, &p.plugin, p.slot, p.params.as_ref())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("занят"), "got: {err}");
+
+    // вставка в свободный слот: eq_7band с params, ответ {slot, params_applied}
+    p.plugin = "eq_7band".into();
+    p.slot = Some(5);
+    let mut eq_params = std::collections::BTreeMap::new();
+    eq_params.insert("hpf_freq".to_string(), serde_json::json!(40.0));
+    p.params = Some(eq_params.clone());
+    let res = core
+        .insert_plugin(&p.track, &p.plugin, p.slot, p.params.as_ref())
+        .await
+        .expect("insert_plugin в свободный слот");
+    assert_eq!(res["slot"], serde_json::json!(5));
+    assert_eq!(res["params_applied"]["hpf_freq"], serde_json::json!(40.0));
+
+    // chains видят вставку
+    let chains = core.get_chains("Master 1").await.expect("chains после insert");
+    let eq = chains.slots.iter().find(|s| s.slot == serde_json::json!(5)).expect("eq в цепи");
+    assert_eq!(eq.plugin, "eq_7band");
+
+    // правка существующего (занятый слот — легальный insert_params):
+    // pre-state дословно отражается в chains
+    let mut batch = std::collections::BTreeMap::new();
+    batch.insert("threshold".to_string(), serde_json::json!(-3.0));
+    let r = core.insert_params("Master 1", 0, &batch).await.expect("insert_params");
+    assert!(!r.to_string().is_empty());
+    let chains = core.get_chains("Master 1").await.expect("chains после правки");
+    let max = chains.slots.iter().find(|s| s.plugin == "maximizer").unwrap();
+    assert_eq!(max.params["threshold"], serde_json::json!(-3.0), "pre-state виден дословно");
+
+    // bypass-тумблер туда-обратно
+    let r = core.insert_bypass("Master 1", 0, true).await.expect("bypass");
+    assert_eq!(r["bypass"], serde_json::json!(true));
+    let r = core.insert_bypass("Master 1", 0, false).await.expect("bypass off");
+    assert_eq!(r["bypass"], serde_json::json!(false));
+
+    // insert_param на пустой слот — bounded-ошибка движка («empty slot»)
+    let err = core
+        .insert_param("Master 1", 9, "threshold", -3.0)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().to_lowercase().contains("empty slot"),
+        "got: {err}"
+    );
+
+    // remove возвращает слот в пустоту
+    core.insert_remove("Master 1", 5).await.expect("insert_remove");
+    let chains = core.get_chains("Master 1").await.expect("chains после remove");
+    assert!(
+        !chains.slots.iter().any(|s| s.slot == serde_json::json!(5)),
+        "слот 5 после remove: {:?}",
+        chains.slots
+    );
+    core.shutdown().await;
+}
+
+
 /// **Рабочая сессия движка** (зазор №1, ратифицировано): create→tempo→
 /// import→автосейв→reopen в НОВОМ движке→inspect показывает всё; идемпотентный
 /// accept; сбой save на невозможном пути — bounded-ошибка.
