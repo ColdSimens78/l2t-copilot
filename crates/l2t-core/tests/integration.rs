@@ -12,8 +12,8 @@ use std::time::Duration;
 use l2t_core::bus::BusServer;
 use l2t_core::config::{resolve_audio_analyzer, resolve_midi_gen, resolve_soundcraft, ServerConfig};
 use l2t_core::contract::{
-    LoudnessSource, MasteringApplied, MasteringVerdict, MasterTarget, MixProposalKind, Part,
-    SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
+    InsertPluginInput, LoudnessSource, MasteringApplied, MasteringVerdict, MasterTarget,
+    MixProposalKind, Part, SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
 };
 use l2t_core::error::CoreError;
 use l2t_core::CockpitCore;
@@ -1207,6 +1207,75 @@ async fn apply_mix_rejects_stale_proposals() {
 }
 
 
+/// R14: после рестарта suggestions восстанавливаются из манифеста —
+/// нумерация продолжается (generate даёт v3 после v1/v2), regenerate
+/// работает без предварительного generate, статусы решений сохраняются.
+#[tokio::test]
+async fn suggestions_restore_and_version_continuation() {
+    let mg_cfg = resolve_midi_gen();
+    if !mg_cfg.command.is_file() {
+        eprintln!("SKIP: midi-gen не найден");
+        return;
+    }
+    let broken_an = ServerConfig {
+        name: "audio-analyzer",
+        command: PathBuf::from("/nonexistent/mcp-server"),
+        args: vec![],
+        env: HashMap::new(),
+    };
+    let staging = tempfile_staging("r14");
+    // подготовка манифеста: bass v1 accepted + chords v1 rejected;
+    // params bass — полная форма генератора (regenerate восстанавливает
+    // параметры из последней записи)
+    let mut bass_v1 = mk_sug(1, Part::Bass);
+    bass_v1.params = json!({"bpm": 90, "key": "A minor", "style": "syncopated"});
+    l2t_core::staging::staging_append(&staging, &bass_v1).unwrap();
+    l2t_core::staging::staging_log_decision(&staging, Part::Bass, 1, SuggestionStatus::Accepted)
+        .unwrap();
+    l2t_core::staging::staging_append(&staging, &mk_sug(1, Part::Chords)).unwrap();
+    l2t_core::staging::staging_log_decision(
+        &staging,
+        Part::Chords,
+        1,
+        SuggestionStatus::Rejected,
+    )
+    .unwrap();
+
+    // «рестарт»: новое ядро на том же staging
+    let mut core = CockpitCore::connect_in(broken_an.clone(), mg_cfg.clone(), staging.clone()).await;
+    let restored = core.suggestion(Part::Bass).expect("bass восстановлен");
+    assert_eq!((restored.version, restored.status), (1, SuggestionStatus::Accepted));
+    let chords = core.suggestion(Part::Chords).expect("chords восстановлен");
+    assert_eq!(chords.status, SuggestionStatus::Rejected);
+
+    // regenerate БЕЗ предварительного generate — работает (версия 2)
+    let s2 = core
+        .regenerate(Part::Bass, json!({"style": "octaves"}))
+        .await
+        .expect("regenerate после рестарта");
+    assert_eq!(s2.version, 2, "нумерация продолжается с манифеста");
+    assert!(staging.join("bass_v2.mid").is_file(), "артефакт v2");
+
+    // generate продолжает: v3
+    let s3 = core
+        .generate_part(Part::Bass, json!({"bpm": 90, "key": "A minor"}))
+        .await
+        .expect("generate после рестарта");
+    assert_eq!(s3.version, 3);
+
+    // restore не подменяет решение: accept на не-текущей версии — bounded
+    let err = core
+        .accept_part(Part::Bass, 1)
+        .await
+        .unwrap_err();
+    assert!(
+        !err.to_string().contains("нет предложения"),
+        "предложение восстановлено: {err}"
+    );
+    core.shutdown().await;
+}
+
+
 /// C11: эталон лупа переживает рестарт ядра — analyze_loop пишет
 /// loop_ref в staging, новый CockpitCore на том же staging читает его;
 /// до первого analyze_loop — None (честный empty-state).
@@ -1460,9 +1529,6 @@ async fn mix_suggest_session_reflects_live_session() {
 /// пустоту, плагин вне каталога — bounded.
 #[tokio::test]
 async fn master_chains_and_inserts_on_demo_session() {
-    use l2t_core::contract::{
-        GetChainsInput, InsertBypassInput, InsertPluginInput, InsertRemoveInput,
-    };
     let engine_bin = resolve_soundcraft().command;
     if !engine_bin.is_file() {
         eprintln!("SKIP: soundcraft-cli не найден");

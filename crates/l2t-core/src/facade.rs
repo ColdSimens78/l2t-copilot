@@ -91,7 +91,7 @@ impl CockpitCore {
     ) -> Self {
         let audio_analyzer = BusServer::connect(audio_analyzer).await.ok();
         let midi_gen = BusServer::connect(midi_gen).await.ok();
-        Self {
+        let mut core = Self {
             audio_analyzer,
             midi_gen,
             engine: None,
@@ -102,7 +102,12 @@ impl CockpitCore {
             last_loop_xray: None,
             session_path: None,
             bus_log: VecDeque::new(),
-        }
+        };
+        // R14: suggestions восстанавливаются из манифеста стейджинга —
+        // нумерация версий продолжается с манифеста, regenerate/accept/
+        // reject работают сразу после рестарта кокпита.
+        core.restore_suggestions();
+        core
     }
 
     /// Подключить слот «Движок» (SoundCraft standalone). Битый движок не
@@ -963,7 +968,6 @@ impl CockpitCore {
     }
 
     /// **Предложения по живой сессии** (v0.4, C10): карточки из
-
     /// **Предложения микса** (v0.3, C8): композит штатных шагов — анализ
     /// bounce (LUFS + полосы, БЕЗ подмены эталона Self-Check) +
     /// `mix_snapshot` + эвристика v0 (`plan_mix_proposals`). Без эталона
@@ -1561,6 +1565,30 @@ impl CockpitCore {
     }
 
     // ------------------------------------------------------- внутреннее ----
+
+    /// R14: восстановить suggestions из манифеста стейджинга — по каждой
+    /// партии последняя версия со статусом из решения (accepted/rejected/
+    /// без решения → generated). Нумерация продолжается с манифеста:
+    /// generate_part после рестарта даёт версию N+1, regenerate/accept/
+    /// reject работают без «нет предложения».
+    fn restore_suggestions(&mut self) {
+        let records = staging::staging_read(&self.staging_dir);
+        for part in [Part::Bass, Part::Chords, Part::Drums] {
+            if let Some(record) = records
+                .iter()
+                .filter(|r| r.suggestion.part == part)
+                .max_by_key(|r| r.suggestion.version)
+            {
+                let mut suggestion = record.suggestion.clone();
+                suggestion.status = match record.decision {
+                    Some(SuggestionStatus::Accepted) => SuggestionStatus::Accepted,
+                    Some(SuggestionStatus::Rejected) => SuggestionStatus::Rejected,
+                    _ => SuggestionStatus::Generated,
+                };
+                self.suggestions.insert(part, suggestion);
+            }
+        }
+    }
 
     fn ensure_staging(&self) -> CoreResult<()> {
         std::fs::create_dir_all(&self.staging_dir).map_err(|e| CoreError::Tool {
