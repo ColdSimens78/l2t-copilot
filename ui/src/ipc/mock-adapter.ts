@@ -23,7 +23,11 @@
  *   rate = принятые / решённые;
  * - превью-WAV появляется асинхронно после generate (конвенция C2);
  * - таймаут ≠ отказ: bus_log timeout → затем inspect ok (правило 2 шины);
- * - прогрев движка ~8 с при wake (урок PoC — имитируем 3 с).
+ * - прогрев движка ~8 с при wake (урок PoC — имитируем 3 с);
+ * - рабочая сессия из окна (v0.4, ui-v04-spec §1): get_manifest отдаёт
+ *   записи ManifestRecord со снимком версии, loop_reference — запись
+ *   staging/loop_ref.json, session_info — факт шелла. «Вчерашний» workspace
+ *   выбирается hash дев-URL (#l2t-resume и соседи, см. LAUNCH_PRESETS).
  *
  * Симулятор сбоев (faults) — тестовый инструмент дев-харнесса: включается
  * из консоли браузера (`window.__l2tMock.setFault(...)` — тот же экземпляр,
@@ -37,6 +41,8 @@ import type {
   ExportTrackInput,
   ExportTrackOutput,
   HostStatusEvent,
+  LoopRef,
+  ManifestRecord,
   MixApplyResult,
   MixSnapshot,
   MixSuggestInput,
@@ -44,10 +50,12 @@ import type {
   MixSuggestions,
   PartId,
   SelfCheckReport,
+  SessionInfo,
   Suggestion,
   SuggestionUpdatedEvent,
   XRayReport,
-} from "@/types/contract";import type { CockpitApi, Unsubscribe } from "@/ipc/api";
+} from "@/types/contract";
+import type { CockpitApi, Unsubscribe } from "@/ipc/api";
 import { GENERATIONS } from "@/mock/generations";
 import { TARGETS } from "@/lib/xray";
 
@@ -114,11 +122,18 @@ const state = {
   /** Нерешённые предложения последнего mix_suggest. */
   mixSuggestions: [] as MixProposal[],
   /**
-   * Манифест стейджинга — источник get_acceptance_stats (C7), как staging
-   * ядра: запись появляется при генерации версии (decision null) и
-   * решается accept/reject по (part, version).
+   * Манифест стейджинга — как staging ядра: ManifestRecord со снимком
+   * версии (decision null = сгенерирована, ждёт решения) и решением по
+   * (part, version). Источник get_acceptance_stats (C7) и get_manifest.
    */
-  manifest: [] as { part: string; version: number; decision: "accepted" | "rejected" | null }[],
+  manifest: [] as ManifestRecord[],
+  /**
+   * Сессия окна — факт шелла (session_info). Ядро создаёт cockpit.scraft
+   * при первом же старте, поэтому файл есть и открыт с самого начала.
+   */
+  session: { exists: true, opened: true } as { exists: boolean; opened: boolean },
+  /** Запись staging/loop_ref.json (C11) — переживает рестарт, в отличие от loopAnalyzed. */
+  loopRef: null as LoopRef | null,
 };
 
 /** Значения микса, с которых движок заводит дорожку импортированной партии. */
@@ -374,17 +389,19 @@ function newVersion(tool: string, params: Record<string, unknown>): Suggestion {
   const version = (state.current[tool]?.version ?? 0) + 1;
   state.current[tool] = { version, params: { ...params }, status: "generated" };
   state.previews.set(`${tool}:v${version}`, Date.now() + PREVIEW_DELAY);
+  const suggestion = emitSuggestion(tool)!;
   // §5.3: снимок версии в manifest с decision null (как staging_append ядра)
-  state.manifest.push({ part: tool, version, decision: null });
-  return emitSuggestion(tool)!;
+  state.manifest.push({ suggestion, decision: null, ts: Date.now() });
+  return suggestion;
 }
 
 /** Решение по (part, version) — как staging_log_decision ядра: ищет запись с конца. */
 function decideManifest(part: string, version: number, decision: "accepted" | "rejected") {
   for (let i = state.manifest.length - 1; i >= 0; i--) {
     const record = state.manifest[i];
-    if (record.part === part && record.version === version) {
+    if (record.suggestion.part === part && record.suggestion.version === version) {
       record.decision = decision;
+      record.ts = Date.now();
       return;
     }
   }
@@ -410,6 +427,92 @@ function requireCurrent(tool: string, version: number): CurrentPart {
   }
   return cur;
 }
+
+// ─── Сценарии запуска (ui-v04-spec §1.3) ───────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Вчерашний проект — как его оставили: у баса принята вторая версия (первая
+ * отклонена), у бита — первая; аккорды первой версией ждут решения. Обе
+ * принятые партии лежат в сессии дорожками; темп и тональность применены из
+ * лупа. Эталон записан в loop_ref.json, X-Ray потерян — как в ядре.
+ * Нумерация продолжается с manifest: мок играет ядро, перечитавшее
+ * manifest на старте.
+ */
+function resumeProject() {
+  const yesterday = Date.now() - DAY_MS;
+  state.sessionName = "cockpit";
+  state.session = { exists: true, opened: true };
+  state.tempo = 90.1;
+  state.keyMarker = "A minor";
+  state.loopRef = { loop_path: `${WORKSPACE}loop_am90.wav`, ts: yesterday };
+  const seed = (
+    part: PartId,
+    version: number,
+    params: Record<string, unknown>,
+    decision: ManifestRecord["decision"],
+  ): Suggestion => {
+    const suggestion = buildSuggestion(part, params, version, decision ?? "generated");
+    state.manifest.push({ suggestion, decision, ts: yesterday });
+    state.previews.set(`${part}:v${version}`, yesterday);
+    return suggestion;
+  };
+  const BPM_KEY = { bpm: 90, key: "A minor" };
+  const bass = { ...BPM_KEY, style: "syncopated" };
+  const chords = { ...BPM_KEY, bars: 4, voicing: "voiceled" };
+  const drums = { bpm: 90, bars: 4, variation: false };
+  const bassAccepted = seed("bass", 2, bass, "accepted");
+  seed("bass", 1, { ...BPM_KEY, style: "basic" }, "rejected");
+  seed("chords", 1, chords, null);
+  const drumsAccepted = seed("drums", 1, drums, "accepted");
+  state.current = {
+    bass: { version: 2, params: bass, status: "accepted" },
+    chords: { version: 1, params: chords, status: "generated" },
+    drums: { version: 1, params: drums, status: "accepted" },
+  };
+  // принятые партии лежат в сессии дорожками — клипы как в acceptPart
+  const track = (id: number, name: string, suggestion: Suggestion) => {
+    const beats = suggestion.notes.reduce((max, n) => Math.max(max, n.end), 0) / 480;
+    const end = Math.round(((beats * 60) / Number(suggestion.params.bpm)) * 44100);
+    const defaults = MIX_DEFAULTS[suggestion.part];
+    if (defaults) state.mix[String(id)] = { ...defaults, mute: false, solo: false };
+    return {
+      id: `track-${id}`,
+      name,
+      part: suggestion.part,
+      kind: "midi",
+      clips: [{ start: 0, end, notes: suggestion.notes.length }],
+    };
+  };
+  state.tracks = [track(7, "MIDI 1", bassAccepted), track(8, "MIDI 2", drumsAccepted)];
+  state.nextTrackId = 9;
+}
+
+/**
+ * «Вчерашний» workspace для дев-харнесса — по hash дев-URL. В окне Tauri hash
+ * пустой, сценарий один: ядро поднимает то, что лежит в staging.
+ */
+const LAUNCH_PRESETS: Record<string, () => void> = {
+  /** Проект со вчерашнего дня — состояние resumed. */
+  "l2t-resume": () => resumeProject(),
+  /** Тот же проект, движок ещё прогревается — поднимет wakeEngine(). */
+  "l2t-resume-warming": () => {
+    resumeProject();
+    state.engine = "waking";
+  },
+  /** cockpit.scraft на диске есть, ядро его не открыло (битый или занятый файл). */
+  "l2t-session-error": () => {
+    state.sessionName = "cockpit";
+    state.session = { exists: true, opened: false };
+  },
+  /** Холодный старт: файла сессии на диске ещё нет. */
+  "l2t-fresh": () => {
+    state.session = { exists: false, opened: false };
+  },
+};
+
+LAUNCH_PRESETS[window.location.hash.slice(1)]?.();
 
 // ─── Превью-WAV (C2: конвенция staging/<part>_v<N>.wav) ────────────────────
 
@@ -504,6 +607,8 @@ export const mockAdapter: CockpitApi & {
       const name = path.split("/").pop() ?? "loop.wav";
       state.sessionName = name.replace(/\.[^.]+$/, "");
       state.loopAnalyzed = true;
+      // C11: ядро пишет staging/loop_ref.json — эталон переживёт рестарт
+      state.loopRef = { loop_path: path, ts: Date.now() };
       return {
         bpm: 90.1,
         // рубато-темп — честная низкая уверенность, как у живого анализатора
@@ -657,6 +762,28 @@ export const mockAdapter: CockpitApi & {
   onBusLog(handler): Unsubscribe {
     logHandlers.add(handler);
     return () => logHandlers.delete(handler);
+  },
+
+  // ── v0.4: рабочая сессия из окна — чтения «завтрашнего запуска» ──
+
+  async getManifest() {
+    await delay(40);
+    // как staging_json ядра: записи целиком; пусто — файла нет или он битый
+    return state.manifest.map((record) => ({ ...record }));
+  },
+
+  async loopReference(): Promise<LoopRef | null> {
+    await delay(20);
+    return state.loopRef ? { ...state.loopRef } : null;
+  },
+
+  async sessionInfo(): Promise<SessionInfo | null> {
+    await delay(20);
+    return {
+      path: `${WORKSPACE}cockpit.scraft`,
+      exists: state.session.exists,
+      opened: state.session.opened,
+    } satisfies SessionInfo;
   },
 
   // ── C8 (v0.3): AI Mix Assistant — формы зеркалят contract.rs ──
@@ -822,7 +949,7 @@ export const mockAdapter: CockpitApi & {
     // как в ядре: total — все записи манифеста (включая нерешённые),
     // решённые = accepted + rejected, rate = принятые / решённые с четырьмя
     // знаками; в per_part все три партии
-    const count = (rows: { decision: "accepted" | "rejected" | null }[], decision: "accepted" | "rejected") =>
+    const count = (rows: ManifestRecord[], decision: "accepted" | "rejected") =>
       rows.filter((m) => m.decision === decision).length;
     const accepted = count(state.manifest, "accepted");
     const rejected = count(state.manifest, "rejected");
@@ -833,7 +960,7 @@ export const mockAdapter: CockpitApi & {
       rate: accepted + rejected > 0 ? Math.round((accepted / (accepted + rejected)) * 10_000) / 10_000 : null,
       manifest_ok: true,
       per_part: (["bass", "chords", "drums"] as PartId[]).map((part) => {
-        const rows = state.manifest.filter((m) => m.part === part);
+        const rows = state.manifest.filter((m) => m.suggestion.part === part);
         return { part, total: rows.length, accepted: count(rows, "accepted"), rejected: count(rows, "rejected") };
       }),
     } satisfies AcceptanceStats;

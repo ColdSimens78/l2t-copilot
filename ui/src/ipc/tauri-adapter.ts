@@ -8,6 +8,7 @@
  * adopt_loop / get_bus_state / run_self_check / export_track /
  * mix_snapshot / mix_suggest / apply_mix / mix_mute / get_acceptance_stats;
  * v0.4: import_audio / import_mid / mix_suggest_session;
+ * v0.4 (сессия из окна): loop_reference / get_manifest / session_info;
  * события — bus_log / suggestion_updated / host_status (сверено с шеллом).
  *
  * Провод: вход команды уходит одним объектом `input`, поля внутри —
@@ -24,10 +25,13 @@ import type {
   HostStatusEvent,
   ImportAudioOutput,
   ImportMidOutput,
+  LoopRef,
+  ManifestRecord,
   MixApplyResult,
   MixSnapshot,
   MixSuggestions,
   SelfCheckReport,
+  SessionInfo,
   Suggestion,
   SuggestionUpdatedEvent,
   XRayReport,
@@ -138,6 +142,31 @@ export const tauriAdapter: CockpitApi = {
   // v0.4 (C10): вход пустой — ядро берёт живой снимок само
   mixSuggestSession() {
     return invoke<MixSuggestions>("mix_suggest_session");
+  },
+  // v0.4 (сессия из окна): три чтения «завтрашнего запуска». Отказ чтения
+  // проект не ломает (команды нет в старом шелле) — наверх идёт «нет
+  // данных», и интерфейс рисует те же пустые состояния, что при пустом
+  // staging. Сессия: null — факт неизвестен, состояния запуска не выводятся.
+  async getManifest() {
+    try {
+      return await invoke<ManifestRecord[]>("get_manifest");
+    } catch {
+      return [];
+    }
+  },
+  async loopReference(): Promise<LoopRef | null> {
+    try {
+      return await invoke<LoopRef | null>("loop_reference");
+    } catch {
+      return null;
+    }
+  },
+  async sessionInfo(): Promise<SessionInfo | null> {
+    try {
+      return await invoke<SessionInfo>("session_info");
+    } catch {
+      return null;
+    }
   },
   // previewUrl не реализован: окно пока не умеет читать файлы песочницы
   // (ни asset-протокола, ни команды чтения) — [▶] честно выключен.

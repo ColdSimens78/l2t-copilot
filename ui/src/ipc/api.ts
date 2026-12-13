@@ -27,6 +27,8 @@ import type {
   ImportAudioOutput,
   ImportMidOutput,
   ImportTrackInput,
+  LoopRef,
+  ManifestRecord,
   MixMuteInput,
   MixSnapshot,
   MixSuggestInput,
@@ -37,6 +39,7 @@ import type {
   RegenerateInput,
   RunSelfCheckInput,
   SelfCheckReport,
+  SessionInfo,
   Suggestion,
   SuggestionUpdatedEvent,
   XRayReport,
@@ -94,6 +97,15 @@ export interface CockpitApi {
   importMid?(input: ImportTrackInput): Promise<ImportMidOutput>;
   /** Карточки из живого снимка микса и эталона — без bounce и без LUFS. */
   mixSuggestSession?(): Promise<MixSuggestions>;
+
+  // ── v0.4: рабочая сессия из окна — чтения «завтрашнего запуска» ──
+  // Три чтения без аргументов: ядро и шелл ничего не мутируют.
+  /** История каналов: снимки версий и решения из staging/manifest.json. */
+  getManifest(): Promise<ManifestRecord[]>;
+  /** Эталон лупа, переживший рестарт; null — записи в staging нет. */
+  loopReference(): Promise<LoopRef | null>;
+  /** Сессия окна: путь, файл на диске, открыта ли ядром; null — шелл не ответил. */
+  sessionInfo(): Promise<SessionInfo | null>;
 
   // ── Events (ядро → UI) ──
   onBusLog(handler: (event: BusLogEvent) => void): Unsubscribe;
