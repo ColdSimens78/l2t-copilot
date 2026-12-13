@@ -30,6 +30,7 @@ import type {
   BusLogEvent,
   BusState,
   ExportTrackOutput,
+  LoopRef,
   MasterTarget,
   MixApplyResult,
   MixProposal,
@@ -37,6 +38,7 @@ import type {
   MixSuggestions,
   PartId,
   SelfCheckReport,
+  SessionInfo,
   SuggestionUpdatedEvent,
   XRayReport,
 } from "@/types/contract";
@@ -45,22 +47,26 @@ import {
   PART_ORDER,
   paramDiff,
   resolveMusicContext,
+  stripKeyMarker,
   toolParams,
   type ChipValues,
   type MusicContext,
 } from "@/lib/parts";
 import { fmt } from "@/lib/format";
+import { resolveLaunch, restoredToast, sessionErrorToast, type LaunchState } from "@/lib/launch";
 import { targetLabel } from "@/lib/xray";
 import {
   applySuggestion as applyChannelSuggestion,
   decideVersion,
   emptyChannel,
+  restoreVersions,
   type ChannelState,
 } from "@/store/channels";
 
 // ─── Типы состояния ─────────────────────────────────────────────────────────
 
 export type { ChannelState, ChannelError, ChannelVersion } from "@/store/channels";
+export type { LaunchState } from "@/lib/launch";
 
 export interface ToastItem {
   id: number;
@@ -170,6 +176,13 @@ const NO_CONTEXT = "Сначала разбери луп: темп и тонал
 /** Опрос состояния движка во время прогрева: раз в секунду, не дольше 30 проверок. */
 const WAKE_POLL_MS = 1000;
 const WAKE_POLLS = 30;
+
+/**
+ * Сколько стартовый прогрев с опознанной сессией обходится без оверлея S0.
+ * Движку нужно ~8 с: за это время окно показывает восстановление, а не
+ * блокер. Дольше — S0 объясняет, как и раньше: движка может не быть вовсе.
+ */
+const WARMUP_GRACE_MS = 12_000;
 
 // ─── Контекст ───────────────────────────────────────────────────────────────
 
@@ -296,6 +309,25 @@ export interface CockpitStore {
   /** MASTER-TARGET: перейти в Self-Check с выбранной целью экспорта. */
   checkTargetRequest: { target: MasterTarget; at: number } | null;
   requestCheckTab: (target: MasterTarget) => void;
+  // ── рабочая сессия из окна (ui-v04-spec §1) ──
+  /** Факт сессии окна: путь, файл на диске, открыта ли ядром; null — шелл не ответил. */
+  sessionInfo: SessionInfo | null;
+  /**
+   * Состояние запуска. Решается один раз за запуск, когда движок поднялся и
+   * пришёл первый снимок сессии; до того — fresh. Стартовый прогрев — не
+   * состояние, а признак warming: он накладывается на любое из них.
+   */
+  launch: LaunchState;
+  /** Стартовый прогрев: сессия на диске опознана, движок ещё не поднимался. */
+  warming: boolean;
+  /** warming в первые секунды: оверлей S0 не всплывает сам — окно показывает восстановление. */
+  warmingQuiet: boolean;
+  /** В проекте есть что показывать без Loop X-Ray: дорожки сессии или версии из manifest. */
+  hasProject: boolean;
+  /** Эталон лупа из staging — переживает рестарт; null — записи нет. */
+  loopReference: LoopRef | null;
+  /** [переанализировать]: собрать X-Ray заново по сохранённому пути эталона. */
+  reanalyzeReference: () => Promise<void>;
 }
 
 const StoreContext = createContext<CockpitStore | null>(null);
@@ -354,17 +386,31 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const [dockBackground, setDockBackground] = useState(0);
   const [rackFocusAt, setRackFocusAt] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  // ── рабочая сессия из окна: старт ──
+  const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
+  const [loopReference, setLoopReference] = useState<LoopRef | null>(null);
+  /** null — факт запуска ещё не устоялся: движок не поднимался либо снимка сессии нет. */
+  const [launchResolved, setLaunchResolved] = useState<LaunchState | null>(null);
+  const [startupRead, setStartupRead] = useState(false);
+  const [graceOver, setGraceOver] = useState(false);
 
   const inflight = useRef<Op[]>([]);
   const lastAttempt = useRef<{ path: string; copy: boolean } | null>(null);
   // Свежие снимки для колбэков команд — без лишних зависимостей у useCallback
-  const live = useRef({ channels, loopFile, abMuted });
+  const live = useRef({ channels, loopFile, abMuted, loopReference });
   useEffect(() => {
-    live.current = { channels, loopFile, abMuted };
+    live.current = { channels, loopFile, abMuted, loopReference };
   });
   const musicContext = useMemo(
     () => resolveMusicContext(busState, xray, selectedBpm),
     [busState, xray, selectedBpm],
+  );
+  /** Проект, который виден без Loop X-Ray: дорожки живой сессии или история партий. */
+  const hasProject = useMemo(
+    () =>
+      (busState?.tracks?.length ?? 0) > 0 ||
+      PART_ORDER.some((part) => channels[part].versions.length > 0),
+    [busState, channels],
   );
 
   const pushToast = useCallback((t: Omit<ToastItem, "id">) => {
@@ -465,6 +511,85 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     return () => window.clearInterval(timer);
   }, [hostStatus, refreshBusState]);
 
+  // ── рабочая сессия из окна (ui-v04-spec §1) ──
+
+  // История партий, эталон и факт сессии читаются без движка — приходят и на
+  // прогреве. История встаёт в каналы один раз: restoreVersions не трогает
+  // версии, которые окно создало само, так что двойной mount ничего не ломает.
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([api.sessionInfo(), api.getManifest(), api.loopReference()]).then(
+      ([session, records, reference]) => {
+        if (cancelled) return;
+        setSessionInfo(session);
+        setLoopReference(reference);
+        setChannels((map) =>
+          PART_ORDER.reduce<Record<PartId, ChannelState>>(
+            (next, part) => ({ ...next, [part]: restoreVersions(part, next[part], records) }),
+            map,
+          ),
+        );
+        setStartupRead(true);
+      },
+      () => {
+        // чтения не ответили — окно работает как пустой проект
+        if (!cancelled) setStartupRead(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setGraceOver(true), WARMUP_GRACE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Состояние запуска решается один раз за запуск — в рендере, где факт
+  // устоялся, без лишнего прохода effect'а: двигаться должен не только флаг
+  // движка, но и сам снимок сессии — пока движок спал, его поля обнулены, и
+  // тост «восстановлен» по такому снимку остался бы без темпа и тональности.
+  // Повторный сон движка (S0) состояние не перевыбирает и тостов не даёт.
+  if (
+    launchResolved === null &&
+    startupRead &&
+    hostStatus === "up" &&
+    busState?.engine === "up"
+  ) {
+    setLaunchResolved(resolveLaunch(sessionInfo, hasProject));
+  }
+
+  /** Стартовый прогрев с опознанной сессией: восстановление, а не блокер. */
+  const warming = launchResolved === null && hostStatus !== "up" && sessionInfo?.exists === true;
+  const warmingQuiet = warming && !graceOver;
+
+  // Тост состояния запуска — один на запуск: снимки сессии меняются часто,
+  // поэтому объявление помечается, а не выводится из зависимостей.
+  const launchAnnounced = useRef(false);
+  useEffect(() => {
+    if (launchResolved === null || launchAnnounced.current) return;
+    launchAnnounced.current = true;
+    if (launchResolved === "resumed") {
+      const tracks = busState?.tracks?.length ?? 0;
+      const versions = PART_ORDER.reduce(
+        (sum, part) => sum + live.current.channels[part].versions.filter((v) => v.restored).length,
+        0,
+      );
+      pushToast({
+        tone: "ok",
+        text: restoredToast({
+          tracks,
+          tempo: busState?.tempo ?? null,
+          key: busState?.key_marker ? stripKeyMarker(busState.key_marker) : null,
+          versions,
+        }),
+      });
+    } else if (launchResolved === "session-error" && sessionInfo) {
+      pushToast({ text: sessionErrorToast(sessionInfo) });
+    }
+  }, [launchResolved, pushToast, busState, sessionInfo]);
+
   /** Обёртка команды: pending-строка Dock (видна после 300 мс) + итог + toast на ошибку. */
   const run = useCallback(
     async <T,>(
@@ -554,6 +679,15 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     },
     [analyzeLoop],
   );
+
+  /** [переанализировать] у эталона: X-Ray по пути из loop_ref.json — после рестарта сам отчёт потерян. */
+  const reanalyzeReference = useCallback(async () => {
+    const path = live.current.loopReference?.loop_path;
+    if (!path) return;
+    await analyzeLoop(path);
+    // ядро перезаписало запись — читаем факт, а не сочиняем время сами
+    setLoopReference(await api.loopReference());
+  }, [analyzeLoop, api]);
 
   // Именованные выражения: кнопка [Повторить] в toast перезапускает ту же команду.
   const adoptLoop = useCallback(async function adoptLoop(bpm: number, key: string) {
@@ -991,6 +1125,13 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       acceptanceStats,
       acceptanceError,
       refreshAcceptanceStats,
+      sessionInfo,
+      launch: launchResolved ?? "fresh",
+      warming,
+      warmingQuiet,
+      hasProject,
+      loopReference,
+      reanalyzeReference,
     }),
     [
       hostStatus, busState, engineOverlay, loopFile, analyzing, xray, xrayError, dismissXrayError,
@@ -1004,6 +1145,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       mixApplied, abMuted, refreshMixSnapshot, mixSuggest, applySuggestion, revertSuggestion,
       toggleAb, aiTab, checkTargetRequest, requestCheckTab,
       acceptanceStats, acceptanceError, refreshAcceptanceStats,
+      sessionInfo, launchResolved, warming, warmingQuiet, hasProject, loopReference, reanalyzeReference,
     ],
   );
 

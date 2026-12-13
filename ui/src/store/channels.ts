@@ -3,7 +3,7 @@
  * Чистые переходы — зеркало событий ядра (suggestion_updated), без React:
  * проверяются тестами без окна.
  */
-import type { Suggestion, SuggestionUpdatedEvent } from "@/types/contract";
+import type { ManifestRecord, PartId, Suggestion, SuggestionUpdatedEvent } from "@/types/contract";
 import type { ChipValues } from "@/lib/parts";
 
 export interface ChannelVersion {
@@ -14,6 +14,12 @@ export interface ChannelVersion {
   tracks?: string[];
   /** Эфемерно: версию прослушали (▶). Команды в контракте нет — до перезапуска. */
   auditioned?: boolean;
+  /**
+   * Версия восстановлена из manifest после рестарта окна: её решение (если
+   * есть) принято в прошлый запуск, поэтому в счётчиках «эта сессия» она не
+   * участвует. Снимается, когда окно само решило или перевыпустило версию.
+   */
+  restored?: boolean;
 }
 
 /**
@@ -65,10 +71,14 @@ export function applySuggestion(
   const versions = [...channel.versions];
   const at = versions.findIndex((v) => v.suggestion.version === version);
   if (at >= 0) {
+    // «сгенерировано» для известной версии = ядро перевыпустило её номер:
+    // прежнее решение к новым нотам не относится
+    const reissued = suggestion.status === "generated";
     versions[at] = {
       ...versions[at],
       suggestion,
-      decision: decision ?? versions[at].decision,
+      decision: decision ?? (reissued ? undefined : versions[at].decision),
+      ...(decision || reissued ? { restored: false } : {}),
     };
   } else {
     versions.push({ suggestion, decision });
@@ -93,8 +103,45 @@ export function decideVersion(
     ...channel,
     versions: channel.versions.map((v) =>
       v.suggestion.version === version
-        ? { ...v, decision, tracks: tracks ?? v.tracks }
+        ? { ...v, decision, tracks: tracks ?? v.tracks, restored: false }
         : v,
     ),
+  };
+}
+
+/**
+ * Вчерашние версии из manifest (ui-v04-spec §1.2). По (партия, версия)
+ * остаётся последняя запись — так решает и ядро: staging_log_decision ищет
+ * запись с конца. Имена дорожек manifest не хранит — «в сессии» без дорожки.
+ * Версии этого окна не трогает: восстановленные встают только на свободные
+ * номера, поэтому повторный вызов ничего не меняет.
+ */
+export function restoreVersions(
+  part: PartId,
+  channel: ChannelState,
+  records: ManifestRecord[],
+): ChannelState {
+  const latest = new Map<number, ManifestRecord>();
+  for (const record of records) {
+    if (record.suggestion.part === part) latest.set(record.suggestion.version, record);
+  }
+  const known = new Set(channel.versions.map((v) => v.suggestion.version));
+  const restored = [...latest.values()]
+    .filter((record) => !known.has(record.suggestion.version))
+    .sort((a, b) => a.suggestion.version - b.suggestion.version)
+    .map((record) => ({
+      suggestion: record.suggestion,
+      decision:
+        record.decision === "accepted" || record.decision === "rejected" ? record.decision : undefined,
+      restored: true,
+    }));
+  if (restored.length === 0) return channel;
+  const versions = [...channel.versions, ...restored].sort(
+    (a, b) => a.suggestion.version - b.suggestion.version,
+  );
+  return {
+    ...channel,
+    versions,
+    status: channel.versions.length === 0 && channel.status === "idle" ? "ready" : channel.status,
   };
 }
