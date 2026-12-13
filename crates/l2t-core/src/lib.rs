@@ -29,13 +29,12 @@ pub use contract::{
     BusLog, BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams,
     GetChainsInput, ImportTrackInput, InsertBypassInput, InsertChains, InsertParamInput,
     InsertParamsInput, InsertPluginInput, InsertRemoveInput, InsertSlot, LoopRef, LoudnessSource,
-    MasterTarget, MasteringApplied, MasteringReport, MasteringVerdict, MixApplied,
-    MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal,
+    MasterSubject, MasterSuggestInput, MasterTarget, MasteringApplied, MasteringReport,
+    MasteringVerdict, MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics, MixProposal,
     MixProposalKind, MixProposed, MixSource, MixSuggestInput, MixSuggestions, MixSummary,
-    MixTarget,
-    MixMuteInput, Note, Part, PartStats, PartVersion, RegenerateParams, RunSelfCheckInput,
-    SelfCheckReport, Suggestion, SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU,
-    SILENCE_LUFS, SPOTIFY_LUFS,
+    MixTarget, MixMuteInput, Note, Part, PartStats, PartVersion, ProposalGrade, RegenerateParams,
+    RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionStatus, XRayReport, APPLE_LUFS,
+    ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 pub use error::{CoreError, CoreResult};
 pub use facade::{CockpitCore, PLUGIN_CATALOG};

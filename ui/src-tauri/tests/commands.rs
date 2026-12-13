@@ -14,8 +14,9 @@ use std::path::PathBuf;
 
 use l2t_core::contract::{
     AcceptanceStats, ApplyMixInput, GetChainsInput, ImportTrackInput, InsertBypassInput,
-    InsertParamInput, InsertParamsInput, InsertPluginInput, InsertRemoveInput, MixApplyResult,
-    MixMuteInput, MixProposal, MixProposalKind, MixSource, MixSuggestInput, MixTarget,
+    InsertParamInput, InsertParamsInput, InsertPluginInput, InsertRemoveInput, MasterSubject,
+    MasterSuggestInput, MixApplyResult, MixMuteInput, MixProposal, MixProposalKind, MixSource,
+    MixSuggestInput, MixTarget, ProposalGrade,
 };
 use app_lib::commands;
 use l2t_core::CockpitCore;
@@ -41,6 +42,7 @@ fn dummy_proposal(id: &str, kind: MixProposalKind) -> MixProposal {
         proposed: l2t_core::contract::MixProposed {
             delta_db: Some(1.5),
             pan: None,
+            plugin_params: None, // мастеринг: ручки цепи — None для миксовых карточек
         },
         delta_display: "+1.5 дБ".into(),
         rationale: "тест шелла".into(),
@@ -53,6 +55,10 @@ fn dummy_proposal(id: &str, kind: MixProposalKind) -> MixProposal {
         source: "shell test".into(),
         fingerprint: None, // R7: поле опционально — форма старого клиента легальна
         mode: MixSource::Bounce, // C10: дефолт — старый провод без поля
+        grade: ProposalGrade::Guess, // дефолт старого провода — суждение
+        slot: None,
+        plugin: None,
+        subject: None,
     }
 }
 
@@ -89,6 +95,21 @@ async fn v03_commands_respond_from_tauri_shell() {
     .await
     .unwrap_err();
     assert!(err.contains("нет эталона"), "got: {err}");
+
+    // v0.4.x мастеринг: master_suggest без движка — bounded (движок
+    // проверяется до дорогого замера), субъект читается из входа
+    let err = commands::master_suggest(
+        handle.clone(),
+        state.clone(),
+        MasterSuggestInput {
+            subject: MasterSubject::Master,
+            target: Some(l2t_core::contract::MasterTarget::Spotify),
+            track: None,
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("движок"), "master_suggest bounded: {err}");
 
     // C8: apply_mix master_target (карточка-ссылка) — bounded-отказ без
     // движка (отказ не требует живого движка, детерминирован)

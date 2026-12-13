@@ -12,8 +12,8 @@ use std::time::Duration;
 use l2t_core::bus::BusServer;
 use l2t_core::config::{resolve_audio_analyzer, resolve_midi_gen, resolve_soundcraft, ServerConfig};
 use l2t_core::contract::{
-    InsertPluginInput, LoudnessSource, MasteringApplied, MasteringVerdict, MasterTarget,
-    MixProposalKind, Part, SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
+    InsertPluginInput, LoudnessSource, MasterSubject, MasteringApplied, MasteringVerdict,
+    MasterTarget, MixProposalKind, Part, SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
 };
 use l2t_core::error::CoreError;
 use l2t_core::CockpitCore;
@@ -229,6 +229,34 @@ fn write_sine_wav_amp(path: &Path, amplitude: f32) {
         let s = (2.0 * std::f32::consts::PI * 440.0 * t).sin() * amplitude;
         data.extend_from_slice(&(s as i16).to_le_bytes());
     }
+    write_pcm16_wav(path, &data);
+}
+
+fn write_sine_wav(path: &Path) {
+    write_sine_wav_amp(path, 12000.0);
+}
+
+/// Пульс-синус (скважность 5%): пик высокий, RMS низкий — живой crest
+/// ≈ 16 дБ («удары торчат»), фундамент live-сценария GLUE. Чистый синус
+/// имеет crest ≈ 3 дБ — GLUE на нём честно НЕ рождается.
+fn write_burst_wav(path: &Path) {
+    let sr = 44100u32;
+    let n = sr / 2;
+    let mut data = Vec::with_capacity((n * 2) as usize);
+    for i in 0..n {
+        let t = i as f32 / sr as f32;
+        let s = if i % 100 < 5 {
+            (2.0 * std::f32::consts::PI * 440.0 * t).sin() * 12000.0
+        } else {
+            0.0
+        };
+        data.extend_from_slice(&(s as i16).to_le_bytes());
+    }
+    write_pcm16_wav(path, &data);
+}
+
+fn write_pcm16_wav(path: &Path, data: &[u8]) {
+    let sr = 44100u32;
     let mut f = std::fs::File::create(path).unwrap();
     f.write_all(b"RIFF").unwrap();
     f.write_all(&(36 + data.len() as u32).to_le_bytes()).unwrap();
@@ -242,11 +270,7 @@ fn write_sine_wav_amp(path: &Path, amplitude: f32) {
     f.write_all(&16u16.to_le_bytes()).unwrap();
     f.write_all(b"data").unwrap();
     f.write_all(&(data.len() as u32).to_le_bytes()).unwrap();
-    f.write_all(&data).unwrap();
-}
-
-fn write_sine_wav(path: &Path) {
-    write_sine_wav_amp(path, 12000.0);
+    f.write_all(data).unwrap();
 }
 
 fn tempfile_staging(tag: &str) -> PathBuf {
@@ -1666,6 +1690,254 @@ async fn master_chains_and_inserts_on_demo_session() {
         "слот 5 после remove: {:?}",
         chains.slots
     );
+    core.shutdown().await;
+}
+
+// ----------------------------------- Master-карточки (спека master) ----
+
+/// Регресс мастеринга на живом движке (спека ui-mastering-v0 §3–§5):
+/// каждый тип карточки рождается/не рождается по правилу, занятый слот
+/// даёт карточку правки, применение — через apply-культуру apply_mix.
+#[tokio::test]
+async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
+    let an_cfg = resolve_audio_analyzer();
+    if !an_cfg.command.is_file() {
+        eprintln!("SKIP: audio-analyzer не найден ({})", an_cfg.command.display());
+        return;
+    }
+    let engine_bin = resolve_soundcraft().command;
+    if !engine_bin.is_file() {
+        eprintln!("SKIP: soundcraft-cli не найден");
+        return;
+    }
+    let ws = tempfile_staging("master-cards");
+    std::fs::create_dir_all(&ws).unwrap();
+    let roots = ws.display().to_string();
+    let engine_cfg = ServerConfig {
+        name: "soundcraft",
+        command: engine_bin,
+        args: vec![
+            "mcp".into(),
+            "--demo".into(),
+            "--automation-read-root".into(),
+            roots.clone(),
+            "--automation-write-root".into(),
+            roots,
+        ],
+        env: HashMap::new(),
+    };
+    let mut core = CockpitCore::connect_in(
+        an_cfg,
+        ServerConfig {
+            name: "midi-gen",
+            command: PathBuf::from("/nonexistent/l2t-midi-gen"),
+            args: vec![],
+            env: HashMap::new(),
+        },
+        ws.join("staging"),
+    )
+    .await;
+    core.attach_engine(engine_cfg).await.expect("движок");
+    for _ in 0..100 {
+        if !core.get_bus_state().await.tracks.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+
+    // сценарий 1: луп проанализирован (эталон) и добавлен дорожкой (C9).
+    // Файл — пульс-синус: crest ≈ 16 дБ (GLUE рождаётся), TP ≈ −8.7
+    // (CEILING честно молчит), спектр 440 Гц без суба (SHELF молчит)
+    let wav = std::path::PathBuf::from("/var/tmp/l2t-master-loop.wav");
+    write_burst_wav(&wav);
+    core.analyze_loop(&wav).await.expect("эталон лупа");
+    let imported = core.import_audio(&wav).await.expect("луп дорожкой");
+    assert!(!imported["imported"].as_array().expect("imported[]").is_empty());
+    // движок называет трек по имени файла в imports ({ts}_{stem}) —
+    // берём фактическое имя из снимка (резолв по стему, как в ядре)
+    let track_name = {
+        let snap = core.mix_snapshot().await;
+        snap["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| {
+                t["kind"].as_str() != Some("master")
+                    && t["name"].as_str().unwrap_or("").contains("l2t-master-loop")
+            })
+            .and_then(|t| t["name"].as_str())
+            .expect("луп дорожкой в сессии")
+            .to_string()
+    };
+
+    // MASTER-карточки сценария 1: GAIN (RULE — пульс тише −14), GLUE
+    // (GUESS по crest ≈ 16); CEILING честно молчит (TP −8.7 в запасе),
+    // TONAL на loop_track не рождается (это ветка мастера), SHELF/SUB
+    // не рождается (суб пульса не перекачан — медиане сравнивать не с чем)
+    let sug = core
+        .master_suggest(MasterSubject::LoopTrack, Some(MasterTarget::Spotify), None)
+        .await
+        .expect("master_suggest loop_track");
+    use l2t_core::contract::MixProposalKind as K;
+    assert_eq!(sug.mode, l2t_core::contract::MixSource::Master);
+    assert!(
+        sug.suggestions.iter().all(|p| p.subject == Some(MasterSubject::LoopTrack)),
+        "бейдж субъекта на всех карточках"
+    );
+    assert!(
+        sug.suggestions.iter().all(|p| p.fingerprint.is_some()),
+        "R7-отпечаток на всех карточках"
+    );
+    let gain = sug
+        .suggestions
+        .iter()
+        .find(|p| p.kind == K::GainBalance)
+        .expect("GAIN рождается: пульс тише цели Spotify");
+    assert_eq!(gain.grade, l2t_core::contract::ProposalGrade::Rule, "гейн — RULE");
+    assert_eq!(gain.confidence, 1.0, "RULE: conf не рисуется");
+    assert_eq!(gain.target.track_name, track_name, "субъект резолвится из эталона");
+    let glue = sug
+        .suggestions
+        .iter()
+        .find(|p| p.kind == K::GlueCompress)
+        .expect("GLUE рождается: crest пульса ≥ 12");
+    assert_eq!(glue.grade, l2t_core::contract::ProposalGrade::Guess);
+    assert!(
+        (0.4..=0.5).contains(&glue.confidence),
+        "GUESS-диапазон спеки: {}",
+        glue.confidence
+    );
+    assert_eq!(glue.plugin.as_deref(), Some("compressor"));
+    assert_eq!(glue.slot, None, "на треке лупа цепь пуста — вставка");
+    assert!(
+        sug.suggestions.iter().all(|p| p.kind != K::CeilingLimit),
+        "CEILING не рождается: TP −8.7 в запасе"
+    );
+    assert!(
+        sug.suggestions.iter().all(|p| p.kind != K::TonalShape),
+        "TONAL — ветка мастера, на loop_track не рождается"
+    );
+    assert!(
+        sug.suggestions.iter().all(|p| p.kind != K::ShelfSub),
+        "SHELF/SUB не рождается: суб синуса не перекачан"
+    );
+
+    // применение по apply-культуре: GLUE — вставка (движок сам выберет
+    // свободный слот), GAIN — mix.volume; после проверок цепь лупа
+    // возвращается в пустоту (insert_remove — обратная команда спеки §2)
+    let applied = core.apply_mix(std::slice::from_ref(glue)).await;
+    assert_eq!(applied.failed.len(), 0, "GLUE применился: {:?}", applied);
+    assert_eq!(applied.applied[0].command, "mix.insert");
+    let chains = core.get_chains(&track_name).await.expect("chains лупа");
+    let comp_slot = chains
+        .slots
+        .iter()
+        .find(|s| s.plugin == "compressor")
+        .expect("compressor в цепи лупа после apply")
+        .slot
+        .as_u64()
+        .expect("числовой слот") as u8;
+    let applied = core.apply_mix(std::slice::from_ref(gain)).await;
+    assert_eq!(applied.failed.len(), 0, "GAIN применился: {:?}", applied);
+    assert_eq!(applied.applied[0].command, "mix.volume");
+
+    // цель loop = сам луп: дельта нулевая, GAIN честно молчит (no-cards
+    // по правилу), остальные карточки живут
+    let sug = core
+        .master_suggest(MasterSubject::LoopTrack, Some(MasterTarget::Loop), None)
+        .await
+        .expect("master_suggest с целью loop");
+    assert!(
+        sug.suggestions.iter().all(|p| p.kind != K::GainBalance),
+        "луп сам себе цель — GAIN не рождается"
+    );
+    assert!(sug.suggestions.iter().any(|p| p.kind == K::GlueCompress));
+
+    // обратная команда вставки: слот вернулся в пустоту (спека §2)
+    core.insert_remove(&track_name, comp_slot)
+        .await
+        .expect("compressor убран — цепь лупа как была");
+
+    // сценарий 2: микс стал громким (+12 дБ) → TP мастера выше −1 →
+    // CEILING рождается карточкой ПРАВКИ демо-максимайзера (спека §2.4)
+    let track_id = {
+        let snap = core.mix_snapshot().await;
+        snap["tracks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"].as_str() == Some(track_name.as_str()))
+            .and_then(|t| t["id"].as_u64())
+            .expect("трек лупа в снимке")
+    };
+    core.mix_volume(Some(&[track_id]), None, Some(12.0))
+        .await
+        .expect("подъём микса для сценария пика");
+    let chains_before = core.get_chains("Master 1").await.expect("chains мастера");
+    let maximizer_before = chains_before
+        .slots
+        .iter()
+        .find(|s| s.plugin == "maximizer")
+        .expect("демо-maximizer на мастере")
+        .clone();
+    let sug = core
+        .master_suggest(MasterSubject::Master, Some(MasterTarget::Spotify), None)
+        .await
+        .expect("master_suggest master");
+    assert!(
+        sug.suggestions.iter().all(|p| p.subject == Some(MasterSubject::Master)),
+        "сценарий 2 — субъект Master"
+    );
+    let ceiling = sug
+        .suggestions
+        .iter()
+        .find(|p| p.kind == K::CeilingLimit)
+        .expect("CEILING рождается: TP микса выше −1 после +12 дБ");
+    assert_eq!(ceiling.grade, l2t_core::contract::ProposalGrade::Rule);
+    assert_eq!(ceiling.slot, maximizer_before.slot.as_u64().map(|n| n as u8), "правка существующего слота");
+    assert_eq!(ceiling.plugin.as_deref(), Some("maximizer"));
+    assert!(
+        ceiling.rationale.contains("стоит maximizer") && ceiling.rationale.contains("не второй лимитер"),
+        "спека §2.4: {}",
+        ceiling.rationale
+    );
+    for t in sug.suggestions.iter().filter(|p| p.kind == K::TonalShape) {
+        assert_eq!(t.plugin.as_deref(), Some("eq_7band"));
+        assert!(
+            (0.45..=0.6).contains(&t.confidence),
+            "TONAL conf-диапазон: {}",
+            t.confidence
+        );
+        assert!(
+            t.metrics.band_delta.unwrap_or(0.0).abs() >= 3.0,
+            "TONAL рождается только при разрыве ≥ 3 дБ"
+        );
+    }
+    // применяем CEILING-правку: insert_params на занятый слот, pre-state
+    // восстанавливаем честно (урок C12: формы движка не искажаем)
+    let pre_ceiling = maximizer_before.params.get("ceiling").cloned();
+    let applied = core.apply_mix(std::slice::from_ref(ceiling)).await;
+    assert_eq!(applied.failed.len(), 0, "CEILING применился: {:?}", applied);
+    assert_eq!(applied.applied[0].command, "mix.insert_params");
+    let chains = core.get_chains("Master 1").await.expect("chains после правки");
+    let max = chains.slots.iter().find(|s| s.plugin == "maximizer").unwrap();
+    assert_eq!(max.params["ceiling"], serde_json::json!(-1.0), "ceiling применён");
+    if let Some(pre) = pre_ceiling {
+        let mut restore = std::collections::BTreeMap::new();
+        restore.insert("ceiling".to_string(), pre);
+        core.insert_params("Master 1", 0, &restore)
+            .await
+            .expect("pre-state ceiling восстановлен");
+    }
+    // временный bounce мастера стёрт — файлов в staging не оставляем
+    let leftovers: Vec<String> = std::fs::read_dir(core.staging_dir())
+        .expect("staging")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("master-bounce-"))
+        .collect();
+    assert!(leftovers.is_empty(), "bounce-файлы не копятся: {leftovers:?}");
     core.shutdown().await;
 }
 

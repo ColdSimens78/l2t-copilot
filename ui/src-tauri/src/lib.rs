@@ -18,10 +18,10 @@ use l2t_core::contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
     BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus,
     GetChainsInput, ImportTrackInput, InsertBypassInput, InsertParamInput, InsertParamsInput,
-    InsertPluginInput, InsertRemoveInput, InsertChains, LoopRef, ManifestRecord, MasterTarget,
-    MixApplyResult, MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
-    RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionUpdated,
-    XRayReport,
+    InsertPluginInput, InsertRemoveInput, InsertChains, LoopRef, ManifestRecord,
+    MasterSuggestInput, MasterTarget, MixApplyResult, MixMuteInput, MixSuggestInput,
+    MixSuggestions, PartVersion, RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion,
+    SuggestionUpdated, XRayReport,
 };
 use l2t_core::CockpitCore;
 use serde_json::Value;
@@ -283,6 +283,24 @@ pub async fn mix_suggest_session<R: tauri::Runtime>(
 ) -> Result<MixSuggestions, String> {
     let mut core = core.lock().await;
     let result = core.mix_suggest_session().await.map_err(|e| e.to_string())?;
+    emit_bus_log(&app, &mut core);
+    Ok(result)
+}
+
+/// Предложения мастера (v0.4.x, спека ui-mastering-v0): RULE/GUESS-карточки
+/// цепи по замеру субъекта (луп дорожкой / bounce мастера), занятость
+/// слотов — через C12 chains; применяется через apply_mix (§2 apply-культура).
+#[tauri::command]
+pub async fn master_suggest<R: tauri::Runtime>(
+    app: AppHandle<R>,
+    core: State<'_, Mutex<CockpitCore>>,
+    input: MasterSuggestInput,
+) -> Result<MixSuggestions, String> {
+    let mut core = core.lock().await;
+    let result = core
+        .master_suggest(input.subject, input.target, input.track.as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
     emit_bus_log(&app, &mut core);
     Ok(result)
 }
@@ -722,6 +740,7 @@ pub fn run() {
             commands::mix_snapshot,
             commands::mix_suggest,
             commands::mix_suggest_session,
+            commands::master_suggest,
             commands::apply_mix,
             commands::mix_mute,
             commands::get_acceptance_stats,

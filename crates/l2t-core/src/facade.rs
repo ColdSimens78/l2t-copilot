@@ -21,11 +21,11 @@ use crate::bus::{BusServer, DEFAULT_CALL_TIMEOUT};
 use crate::config::{resolve_audio_analyzer, resolve_midi_gen, ServerConfig};
 use crate::contract::{
     AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState, ExportTrackOutput,
-    LoudnessSource, MasteringApplied, MasteringReport, MasteringVerdict, MasterTarget,
-    InsertChains, InsertSlot, MixApplied, MixApplyResult, MixCurrent, MixFailed, MixMetrics,
-    MixProposal, MixProposalKind, MixProposed, MixSource, MixSuggestions, MixSummary, MixTarget,
-    Part, SelfCheckReport, Suggestion,
-    SuggestionStatus, XRayReport, APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
+    LoudnessSource, MasterSubject, MasteringApplied, MasteringReport, MasteringVerdict,
+    MasterTarget, ProposalGrade, InsertChains, InsertSlot, MixApplied, MixApplyResult, MixCurrent,
+    MixFailed, MixMetrics, MixProposal, MixProposalKind, MixProposed, MixSource, MixSuggestions,
+    MixSummary, MixTarget, Part, SelfCheckReport, Suggestion, SuggestionStatus, XRayReport,
+    APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::notes;
@@ -1022,7 +1022,7 @@ impl CockpitCore {
                 volume_db: s.current_volume_db,
                 pan: s.current_pan,
             },
-            proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
+            proposed: MixProposed { delta_db: s.delta_db, pan: s.pan, plugin_params: None },
             delta_display: s.delta_display,
             rationale: s.rationale,
             metrics: MixMetrics {
@@ -1034,6 +1034,10 @@ impl CockpitCore {
                 source: "l2t-core: mix_snapshot + analyzer compare".into(),
                 fingerprint: Some(fingerprint.clone()),
                 mode: MixSource::Bounce,
+                grade: s.grade,
+                slot: s.slot,
+                plugin: s.plugin.clone(),
+                subject: s.subject,
             })
             .collect();
         let mut targets = std::collections::BTreeMap::new();
@@ -1086,7 +1090,7 @@ impl CockpitCore {
                     volume_db: s.current_volume_db,
                     pan: s.current_pan,
                 },
-                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan },
+                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan, plugin_params: None },
                 delta_display: s.delta_display,
                 rationale: s.rationale,
                 metrics: MixMetrics {
@@ -1098,6 +1102,10 @@ impl CockpitCore {
                 source: "l2t-core: живая сессия (mix_snapshot, по сессии)".into(),
                 fingerprint: Some(fingerprint.clone()),
                 mode: MixSource::Session,
+                grade: s.grade,
+                slot: s.slot,
+                plugin: s.plugin.clone(),
+                subject: s.subject,
             })
             .collect();
         Ok(MixSuggestions {
@@ -1105,6 +1113,143 @@ impl CockpitCore {
             summary: None,
             suggestions,
         })
+    }
+
+    // ------------------------ Master-карточки (v0.4.x, спека master) ----
+
+    /// **Предложения мастера** (спека ui-mastering-v0 §3/§4/§5): карточки
+    /// цепи по замеру субъекта. Честность по построению: RULE-карточки —
+    /// арифметика LUFS/TP (conf не рисуется — 1.0 как маркер), GUESS —
+    /// суждения из соотношений спектра/динамики (conf 0.35–0.6). Субъект
+    /// loop_track — метрики из файла эталона (C11; луп обязан быть
+    /// дорожкой), master — bounce сессии. Занятость слотов учитывается
+    /// через C12 chains: модуль уже в цепи — карточка правки его ручек
+    /// (pre-state UI снимает при примене, §2), нет — вставка.
+    pub async fn master_suggest(
+        &mut self,
+        subject: MasterSubject,
+        target: Option<MasterTarget>,
+        track_hint: Option<&str>,
+    ) -> CoreResult<MixSuggestions> {
+        let snapshot = self.mix_snapshot().await;
+        if snapshot.get("engine") != Some(&json!("up")) {
+            return Err(CoreError::Tool {
+                tool: "master_suggest".into(),
+                message: "движок SoundCraft не подключён — снимок микса недоступен".into(),
+            });
+        }
+        let tracks = tracks_from_snapshot(&snapshot);
+        let fingerprint = mix_fingerprint(&snapshot);
+
+        // Метрики субъекта — один spectral-замер analyzer (LUFS/TP/полосы/
+        // crest); эталон Self-Check не трогаем (R1).
+        let (subject_track, metrics) = match subject {
+            MasterSubject::LoopTrack => {
+                let reference = self.loop_reference().ok_or_else(|| CoreError::Tool {
+                    tool: "master_suggest".into(),
+                    message: "эталон сессии окна не хранится — переанализируй луп".into(),
+                })?;
+                let path = std::path::PathBuf::from(&reference.loop_path);
+                let track = resolve_loop_track(track_hint, &tracks, &path)?;
+                let spectral = self
+                    .analyzer_text(&path, "spectral_features", "master_suggest")
+                    .await?;
+                (track, master_metrics(&spectral)?)
+            }
+            MasterSubject::Master => {
+                // bounce мастера во временный файл workspace (правило №1),
+                // замер — и файл сразу стираем: карточки несут цифры
+                self.ensure_staging()?;
+                let bounce = self.staging_dir.join(format!("master-bounce-{}.wav", now_ms()));
+                let engine = self.engine.as_ref().ok_or_else(|| engine_off("master_suggest"))?;
+                let bounced =
+                    bounce_to(&mut self.bus_log, engine, &bounce, false, self.call_timeout).await;
+                let measured = match bounced {
+                    Ok(_) => self
+                        .analyzer_text(&bounce, "spectral_features", "master_suggest")
+                        .await
+                        .and_then(|s| master_metrics(&s)),
+                    Err(e) => Err(e),
+                };
+                let _ = std::fs::remove_file(&bounce);
+                let metrics = measured?;
+                let master = tracks
+                    .iter()
+                    .find(|t| t.kind == "master")
+                    .cloned()
+                    .ok_or_else(|| CoreError::Tool {
+                        tool: "master_suggest".into(),
+                        message: "в сессии нет мастер-шины — собери проект: прими партии в Rack"
+                            .into(),
+                    })?;
+                (master, metrics)
+            }
+        };
+        // Полосы эталона — основание TONAL (спека §4.3): живой эталон X-Ray,
+        // если есть; нет — TONAL не рождается (данные управляют UI, §0.6),
+        // остальные карточки от эталона не зависят.
+        let loop_bands = self.last_loop_xray.as_ref().map(|x| x.bands.clone());
+
+        // Цель RULE-гейна: платформа либо эталон лупа (спека §3/§4)
+        let goal_lufs = match (subject, target) {
+            (_, None | Some(MasterTarget::Bypass)) => None,
+            (_, Some(MasterTarget::Spotify)) => Some(SPOTIFY_LUFS),
+            (_, Some(MasterTarget::Apple)) => Some(APPLE_LUFS),
+            // луп сам себе цель — дельта нулевая, GAIN честно молчит
+            (MasterSubject::LoopTrack, Some(MasterTarget::Loop)) => Some(metrics.lufs),
+            (MasterSubject::Master, Some(MasterTarget::Loop)) => Some(
+                self.last_loop_xray.as_ref().map(|x| x.lufs).ok_or_else(|| CoreError::Tool {
+                    tool: "master_suggest".into(),
+                    message: "цель loop: нет эталона лупа — сначала analyze_loop(loop.wav)".into(),
+                })?,
+            ),
+        };
+        let chains = self.chains_of(&subject_track.name, "master_suggest").await?;
+        let stamp = now_ms();
+        let suggestions = plan_master_cards(
+            subject,
+            goal_lufs,
+            &subject_track,
+            &metrics,
+            loop_bands.as_ref(),
+            &chains,
+        )
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| MixProposal {
+            id: format!("master-{stamp}-{i}"),
+            target: MixTarget {
+                track_id: s.track_id,
+                track_name: s.track_name.clone(),
+            },
+            kind: s.kind,
+            current: MixCurrent {
+                volume_db: s.current_volume_db,
+                pan: s.current_pan,
+            },
+            proposed: MixProposed {
+                delta_db: s.delta_db,
+                pan: s.pan,
+                plugin_params: s.plugin_params.clone(),
+            },
+            delta_display: s.delta_display,
+            rationale: s.rationale,
+            metrics: MixMetrics {
+                lufs_delta: s.lufs_delta,
+                band_delta: s.band_delta,
+                true_peak: s.true_peak,
+            },
+            confidence: s.confidence,
+            source: "l2t-core: мастер-замер (analyzer + цепи движка)".into(),
+            fingerprint: Some(fingerprint.clone()),
+            mode: MixSource::Master,
+            grade: s.grade,
+            slot: s.slot,
+            plugin: s.plugin.clone(),
+            subject: s.subject,
+        })
+        .collect();
+        Ok(MixSuggestions { mode: MixSource::Master, summary: None, suggestions })
     }
 
     /// **Применить предложения** (v0.3, C8): каждое — ровно один mix_*-вызов
@@ -1168,6 +1313,51 @@ impl CockpitCore {
                         }),
                     None => Err(bounded_apply(&p.id, "pan_split без pan")),
                 },
+                // Мастер-карточки (спека master §0.2/§2) — ровно одна
+                // слот-операция: занятый слот — правка ручек (insert_params,
+                // pre-state UI снимает при примене), свободный/без слота —
+                // вставка (движок сам выберет свободный слот).
+                kind @ (MixProposalKind::CeilingLimit
+                | MixProposalKind::TonalShape
+                | MixProposalKind::ShelfSub
+                | MixProposalKind::GlueCompress) => {
+                    match (p.plugin.as_deref(), p.proposed.plugin_params.as_ref()) {
+                        (Some(plugin), Some(params)) => {
+                            let track = p.target.track_name.clone();
+                            match p.slot {
+                                Some(slot) => self
+                                    .insert_params(&track, slot, params)
+                                    .await
+                                    .map(|v| {
+                                        (
+                                            "mix.insert_params".to_string(),
+                                            json!({"track": track, "slot": slot, "params": params}),
+                                            v,
+                                        )
+                                    }),
+                                None => self
+                                    .insert_plugin(&track, plugin, None, Some(params))
+                                    .await
+                                    .map(|v| {
+                                        (
+                                            "mix.insert".to_string(),
+                                            json!({"track": track, "plugin": plugin, "params": params}),
+                                            v,
+                                        )
+                                    }),
+                            }
+                        }
+                        (plugin, has_params) => Err(bounded_apply(
+                            &p.id,
+                            &format!(
+                                "слотовая карточка {} без модуля цепи или ручек \
+                                 (plugin: {plugin:?}, plugin_params заданы: {})",
+                                serde_json::to_value(kind).unwrap_or_default(),
+                                has_params.is_some()
+                            ),
+                        )),
+                    }
+                }
                 kind => Err(bounded_apply(
                     &p.id,
                     &format!(
@@ -2093,7 +2283,7 @@ fn tracks_from_snapshot(snapshot: &Value) -> Vec<TrackLevel> {
         .unwrap_or_default()
 }
 
-/// Семя предложения — всё, кроме id (его назначает mix_suggest).
+/// Семя предложения — всё, кроме id (его назначает mix_suggest/master_suggest).
 #[derive(Debug, Clone, PartialEq)]
 struct MixSeed {
     kind: MixProposalKind,
@@ -2109,6 +2299,16 @@ struct MixSeed {
     band_delta: Option<f64>,
     true_peak: Option<f64>,
     confidence: f64,
+    /// Сорт честности (мастеринг §5): миксовые карточки — суждения.
+    grade: ProposalGrade,
+    /// Слот правки (мастеринг): Some(n) — insert_params, None — вставка.
+    slot: Option<u8>,
+    /// Модуль цепи (мастеринг): maximizer / eq_7band / compressor.
+    plugin: Option<String>,
+    /// Ручки модуля (мастеринг): правило insert_params — только числа.
+    plugin_params: Option<std::collections::BTreeMap<String, Value>>,
+    /// Субъект карточки (мастеринг): loop_track / master.
+    subject: Option<MasterSubject>,
 }
 
 /// Эвристика живой сессии (v0.4, C10 — детерминированная, без LUFS:
@@ -2170,6 +2370,11 @@ fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
                         confidence: round2(
                             (0.5 + 0.05 * spread.min(5.0)).min(0.75),
                         ),
+                        grade: ProposalGrade::Guess,
+                        slot: None,
+                        plugin: None,
+                        plugin_params: None,
+                        subject: None,
                     });
                 }
             }
@@ -2215,6 +2420,11 @@ fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
                 band_delta: None,
                 true_peak: None,
                 confidence: 0.5,
+                grade: ProposalGrade::Guess,
+                slot: None,
+                plugin: None,
+                plugin_params: None,
+                subject: None,
             });
         }
     }
@@ -2236,6 +2446,11 @@ fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
                 band_delta: None,
                 true_peak: None,
                 confidence: 0.9,
+                grade: ProposalGrade::Guess,
+                slot: None,
+                plugin: None,
+                plugin_params: None,
+                subject: None,
             });
         }
         if t.solo {
@@ -2253,6 +2468,11 @@ fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
                 band_delta: None,
                 true_peak: None,
                 confidence: 0.9,
+                grade: ProposalGrade::Guess,
+                slot: None,
+                plugin: None,
+                plugin_params: None,
+                subject: None,
             });
         }
     }
@@ -2310,6 +2530,11 @@ fn plan_mix_proposals(
                 band_delta: None,
                 true_peak: Some(bounce_true_peak),
                 confidence: round2((0.5 + 0.05 * delta.abs().min(5.0)).min(0.75)),
+                grade: ProposalGrade::Guess,
+                slot: None,
+                plugin: None,
+                plugin_params: None,
+                subject: None,
             });
         }
     }
@@ -2345,8 +2570,378 @@ fn plan_mix_proposals(
                 band_delta: Some(round2(mid_delta)),
                 true_peak: None,
                 confidence: 0.5,
+                grade: ProposalGrade::Guess,
+                slot: None,
+                plugin: None,
+                plugin_params: None,
+                subject: None,
             });
         }
+    }
+    seeds
+}
+
+// -------------------------- Master-карточки: планер (спека master §5) ----
+
+/// Границы честности мастера (спека ui-mastering-v0 §5).
+/// RULE: пик выше потолка −1.0 dBTP — арифметика, не вкус.
+const MASTER_CEILING_DBTP: f64 = -1.0;
+/// Потолок, который ставим максимайзеру (спека §3: «ceiling −1.0»).
+const MASTER_CEILING_VALUE: f64 = -1.0;
+/// GUESS TONAL: полоса отличается от лупа на ≥ 3 дБ (спека §4.3: «+4.4 dB
+/// разрыв»); conf 0.45–0.6.
+const TONAL_GAP_DB: f64 = 3.0;
+/// GUESS SHELF/SUB: суб-бас громче медианы остальных полос на ≥ 3 дБ
+/// (спека §3: «в 2.3× медианы остальных»); conf 0.35–0.5.
+const SHELF_SUB_GAP_DB: f64 = 3.0;
+/// GUESS GLUE: crest ≥ 12 дБ — удары торчат над телом; conf 0.4–0.5.
+const GLUE_CREST_DB: f64 = 12.0;
+
+/// Замер субъекта мастеринга из spectral-отчёта analyzer: LUFS/TP, полосы,
+/// crest/lra (основание GLUE). Пропавший crest/lra — не ошибка: GLUE тогда
+/// не рождается (данные управляют UI, спека §0.6).
+struct MasterMetrics {
+    lufs: f64,
+    true_peak: f64,
+    crest: Option<f64>,
+    lra: Option<f64>,
+    bands: std::collections::BTreeMap<String, f64>,
+}
+
+fn master_metrics(spectral: &str) -> CoreResult<MasterMetrics> {
+    let (lufs, true_peak) = ap::loudness_of(spectral)?;
+    Ok(MasterMetrics {
+        lufs,
+        true_peak,
+        crest: ap::crest_of(spectral).ok(),
+        lra: ap::loudness_range_of(spectral).ok(),
+        bands: ap::bands_of(spectral)?,
+    })
+}
+
+/// Трек-субъект сценария 1 (спека §3): луп обязан быть дорожкой. Явное имя
+/// из входа приоритетно; без него — резолв по имени файла эталона (drop-
+/// развилка называет трек файлом). Нет — bounded с подсказкой спеки.
+fn resolve_loop_track(
+    hint: Option<&str>,
+    tracks: &[TrackLevel],
+    loop_path: &Path,
+) -> CoreResult<TrackLevel> {
+    let non_master: Vec<&TrackLevel> = tracks.iter().filter(|t| t.kind != "master").collect();
+    if let Some(hint) = hint {
+        return non_master
+            .iter()
+            .find(|t| t.name == hint)
+            .map(|t| (*t).clone())
+            .ok_or_else(|| CoreError::Tool {
+                tool: "master_suggest".into(),
+                message: format!("трек {hint:?} не найден в сессии — луп добавлен дорожкой?"),
+            });
+    }
+    let stem = loop_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    non_master
+        .iter()
+        .find(|t| !stem.is_empty() && t.name.to_lowercase().contains(&stem))
+        .map(|t| (*t).clone())
+        .ok_or_else(|| CoreError::Tool {
+            tool: "master_suggest".into(),
+            message: "луп не добавлен дорожкой — добавь луп дорожкой (drop-развилка), \
+                      чтобы цепь могла его обрабатывать"
+                .into(),
+        })
+}
+
+/// Полоса анализатора → ручка полки eq_7band (разведка №8 §2: ручки
+/// low_shelf_{freq,gain,q} …). Неизвестная полоса → None: карточка не
+/// рождается, командуем только существующими ручками.
+fn shelf_knob_for_band(band: &str) -> Option<&'static str> {
+    match band {
+        "sub_bass" | "bass" => Some("low_shelf_gain"),
+        "low_mid" => Some("low_mid_gain"),
+        "mid" => Some("mid_gain"),
+        "upper_mid" => Some("high_mid_gain"),
+        "presence" | "brilliance" => Some("high_shelf_gain"),
+        _ => None,
+    }
+}
+
+/// Занятость слота модулем (спека §2.4: занятый слот — не блокер, а
+/// карточка правки): числовой слот 0..9 с этим плагином. Буквенные слоты
+/// движка (a..j) контрактом не покрываются — правку не предлагаем.
+fn occupied_numeric_slot(chains: &[InsertSlot], plugin: &str) -> Option<u8> {
+    chains
+        .iter()
+        .find(|s| s.plugin == plugin && s.slot.as_u64().is_some_and(|n| n <= 9))
+        .and_then(|s| s.slot.as_u64().map(|n| n as u8))
+}
+
+/// Разрыв «суб-бас против медианы остальных полос» в дБ (спека §3:
+/// нормированный профиль собственного спектра). Нули/нехватка полос —
+/// None: сравнивать нечего, карточка не рождается.
+fn sub_median_gap_db(bands: &std::collections::BTreeMap<String, f64>) -> Option<f64> {
+    let sub = bands.get("sub_bass").copied()?;
+    let mut others: Vec<f64> = bands
+        .iter()
+        .filter(|(name, _)| name.as_str() != "sub_bass")
+        .map(|(_, v)| *v)
+        .collect();
+    if others.is_empty() || sub <= 0.0 {
+        return None;
+    }
+    others.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = others[others.len() / 2];
+    if median <= 0.0 {
+        return None;
+    }
+    Some(round2(10.0 * (sub / median).log10()))
+}
+
+/// Планер мастер-карточек (спека ui-mastering-v0 §5 — таблица рождения):
+/// чистая функция над замером субъекта и цепями движка. Порядок = сигнальный
+/// порядок цепи: GAIN → CEILING → полка → GLUE. HPF-мусор отдельной карточкой
+/// не рождается (§5: вторая карточка на тот же факт = шум).
+fn plan_master_cards(
+    subject: MasterSubject,
+    goal_lufs: Option<f64>,
+    track: &TrackLevel,
+    m: &MasterMetrics,
+    loop_bands: Option<&std::collections::BTreeMap<String, f64>>,
+    chains: &[InsertSlot],
+) -> Vec<MixSeed> {
+    let mut seeds = Vec::new();
+    let subject_word = match subject {
+        MasterSubject::LoopTrack => "луп",
+        MasterSubject::Master => "микс",
+    };
+
+    // 1) GAIN (RULE): громкость до цели платформы/лупа; подъём ограничен
+    // запасом по пику (R2), дожим выше цели не предлагаем (спека §8).
+    if let Some(goal) = goal_lufs {
+        let delta = round2(goal - m.lufs);
+        if delta.abs() >= 0.5 {
+            let headroom = PEAK_CEILING_DBFS - m.true_peak;
+            let mut note = String::new();
+            let mut effective = delta;
+            if delta > 0.0 && delta > headroom {
+                note =
+                    "запас по пику мал — гейн ограничен, дальше лимитер/ceiling".into();
+                effective = headroom.max(0.0);
+            }
+            let effective = round2(effective);
+            if effective.abs() >= 0.05 {
+                let dir = if delta > 0.0 { "тише" } else { "громче" };
+                let mut rationale = format!(
+                    "{subject_word} на {:.1} дБ {dir} цели ({:.1} против {:.1} LUFS)",
+                    delta.abs(),
+                    m.lufs,
+                    goal
+                );
+                if !note.is_empty() {
+                    rationale.push_str("; ");
+                    rationale.push_str(&note);
+                }
+                seeds.push(MixSeed {
+                    kind: MixProposalKind::GainBalance,
+                    track_id: track.id,
+                    track_name: track.name.clone(),
+                    current_volume_db: track.volume_db,
+                    current_pan: track.pan,
+                    delta_db: Some(effective),
+                    pan: None,
+                    delta_display: format!("{effective:+.1} дБ"),
+                    rationale,
+                    lufs_delta: Some(delta),
+                    band_delta: None,
+                    true_peak: Some(round2(m.true_peak)),
+                    // RULE: это арифметика — conf не рисуется (спека §5),
+                    // 1.0 остаётся маркером «считано, не угадано»
+                    confidence: 1.0,
+                    grade: ProposalGrade::Rule,
+                    slot: None,
+                    plugin: None,
+                    plugin_params: None,
+                    subject: Some(subject),
+                });
+            }
+        }
+    }
+
+    // 2) CEILING (RULE): TP > −1.0 dBTP — maximizer ceiling −1.0; модуль
+    // уже в цепи — карточка правки его ручки (спека §2.4, rationale честно
+    // называет предмет), нет — вставка.
+    if m.true_peak > MASTER_CEILING_DBTP {
+        let slot = occupied_numeric_slot(chains, "maximizer");
+        let rationale = match slot {
+            Some(slot) => format!(
+                "пик {:.1} выше потолка −1.0: на {} стоит maximizer (слот {slot}) — \
+                 предлагаю его ceiling, а не второй лимитер",
+                m.true_peak, track.name
+            ),
+            None => format!(
+                "пик {:.1} выше потолка −1.0: вставить maximizer с ceiling \
+                 {MASTER_CEILING_VALUE:.1} (запас по пику)",
+                m.true_peak
+            ),
+        };
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("ceiling".to_string(), json!(MASTER_CEILING_VALUE));
+        seeds.push(MixSeed {
+            kind: MixProposalKind::CeilingLimit,
+            track_id: track.id,
+            track_name: track.name.clone(),
+            current_volume_db: track.volume_db,
+            current_pan: track.pan,
+            delta_db: None,
+            pan: None,
+            delta_display: "потолок → −1.0 dBTP".into(),
+            rationale,
+            lufs_delta: None,
+            band_delta: None,
+            true_peak: Some(round2(m.true_peak)),
+            confidence: 1.0,
+            grade: ProposalGrade::Rule,
+            slot,
+            plugin: Some("maximizer".into()),
+            plugin_params: Some(params),
+            subject: Some(subject),
+        });
+    }
+
+    // 3) полка: TONAL (мастер, GUESS 0.45–0.6 — разрыв к лупу) либо
+    // SHELF/SUB (луп, GUESS 0.35–0.5 — суб против медианы своих полос)
+    match subject {
+        MasterSubject::Master => {
+            if let Some(loop_bands) = loop_bands {
+                // самый большой разрыв микса к лупу среди общих полос
+                let mut gaps: Vec<(&str, f64)> = m
+                    .bands
+                    .iter()
+                    .filter_map(|(name, v)| {
+                        loop_bands
+                            .get(name)
+                            .map(|l| (name.as_str(), band_delta_db(*v, *l)))
+                    })
+                    .collect();
+                gaps.sort_by(|a, b| {
+                    b.1.abs()
+                        .partial_cmp(&a.1.abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                if let Some((band, gap)) = gaps.first()
+                    && gap.abs() >= TONAL_GAP_DB
+                    && let Some(knob) = shelf_knob_for_band(band)
+                {
+                    // четверть разрыва, кламп ±3 дБ: суждение подаёт
+                    // направление, A/B решает (спека §4.3: «+4.4 дБ →
+                    // low_shelf +1.0»)
+                    let knob_delta = round2(gap * 0.25).clamp(-3.0, 3.0);
+                    if knob_delta.abs() >= 0.5 {
+                        let dir = if *gap > 0.0 { "громче" } else { "тише" };
+                        let slot = occupied_numeric_slot(chains, "eq_7band");
+                        let mut params = std::collections::BTreeMap::new();
+                        params.insert(knob.to_string(), json!(knob_delta));
+                        seeds.push(MixSeed {
+                            kind: MixProposalKind::TonalShape,
+                            track_id: track.id,
+                            track_name: track.name.clone(),
+                            current_volume_db: track.volume_db,
+                            current_pan: track.pan,
+                            delta_db: None,
+                            pan: None,
+                            delta_display: format!("{knob} {knob_delta:+.1} дБ"),
+                            rationale: format!(
+                                "из Self-Check-сравнения: {band} {dir} лупа на {:.1} дБ — \
+                                 полка {knob} {knob_delta:+.1} дБ",
+                                gap.abs()
+                            ),
+                            lufs_delta: None,
+                            band_delta: Some(round2(*gap)),
+                            true_peak: None,
+                            confidence: round2((0.45 + gap.abs() * 0.02).min(0.6)),
+                            grade: ProposalGrade::Guess,
+                            slot,
+                            plugin: Some("eq_7band".into()),
+                            plugin_params: Some(params),
+                            subject: Some(subject),
+                        });
+                    }
+                }
+            }
+        }
+        MasterSubject::LoopTrack => {
+            if let Some(gap) = sub_median_gap_db(&m.bands)
+                && gap >= SHELF_SUB_GAP_DB
+            {
+                // cut: суб перекачан относительно тела (спека §3: «low_shelf
+                // −1.5 dB — суб перекачан»); 40 % разрыва, кламп −3..−0.5
+                let knob_delta = round2(-gap * 0.4).clamp(-3.0, -0.5);
+                let slot = occupied_numeric_slot(chains, "eq_7band");
+                let mut params = std::collections::BTreeMap::new();
+                params.insert("low_shelf_gain".to_string(), json!(knob_delta));
+                seeds.push(MixSeed {
+                    kind: MixProposalKind::ShelfSub,
+                    track_id: track.id,
+                    track_name: track.name.clone(),
+                    current_volume_db: track.volume_db,
+                    current_pan: track.pan,
+                    delta_db: None,
+                    pan: None,
+                    delta_display: format!("low_shelf {knob_delta:+.1} дБ"),
+                    rationale: format!(
+                        "из твоего же лупа: суб-бас на {gap:.1} дБ громче медианы \
+                         остальных полос — полка low_shelf {knob_delta:+.1} дБ"
+                    ),
+                    lufs_delta: None,
+                    band_delta: Some(gap),
+                    true_peak: None,
+                    confidence: round2((0.35 + gap * 0.03).min(0.5)),
+                    grade: ProposalGrade::Guess,
+                    slot,
+                    plugin: Some("eq_7band".into()),
+                    plugin_params: Some(params),
+                    subject: Some(subject),
+                });
+            }
+        }
+    }
+
+    // 4) GLUE (GUESS 0.4–0.5): высокий crest — компрессор 2:1 mix 40 %
+    if let Some(crest) = m.crest.filter(|c| *c >= GLUE_CREST_DB) {
+        let slot = occupied_numeric_slot(chains, "compressor");
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("ratio".to_string(), json!(2.0));
+        params.insert("mix".to_string(), json!(0.4));
+        let mut rationale = format!(
+            "crest {crest:.1} дБ — удары торчат над телом: compressor ratio 2:1, \
+             mix 40% — склеить динамику"
+        );
+        if let Some(lra) = m.lra {
+            rationale.push_str(&format!("; разброс громкости {lra:.1} LU"));
+        }
+        seeds.push(MixSeed {
+            kind: MixProposalKind::GlueCompress,
+            track_id: track.id,
+            track_name: track.name.clone(),
+            current_volume_db: track.volume_db,
+            current_pan: track.pan,
+            delta_db: None,
+            pan: None,
+            delta_display: "ratio 2:1, mix 40%".into(),
+            rationale,
+            lufs_delta: None,
+            band_delta: None,
+            true_peak: None,
+            confidence: round2((0.4 + (crest - GLUE_CREST_DB) * 0.02).min(0.5)),
+            grade: ProposalGrade::Guess,
+            slot,
+            plugin: Some("compressor".into()),
+            plugin_params: Some(params),
+            subject: Some(subject),
+        });
     }
     seeds
 }
@@ -2878,5 +3473,339 @@ mod tests {
         let single_center = vec![tl(7, "Bass", "instrument", Some(-3.0), Some(0.0))];
         assert!(plan_mix_proposals(-15.5, -15.5, -4.35, 5.0, &single_center).is_empty());
         assert!(plan_mix_proposals(-15.5, -15.5, -4.35, 1.0, &tracks).is_empty());
+    }
+
+    // ------------------ Master-карточки: планер (спека master §5) ----
+
+    fn mm(lufs: f64, true_peak: f64, crest: Option<f64>, bands: &[(&str, f64)]) -> MasterMetrics {
+        MasterMetrics {
+            lufs,
+            true_peak,
+            crest,
+            lra: None,
+            bands: bands.iter().map(|(k, v)| (k.to_string(), *v)).collect(),
+        }
+    }
+
+    use std::collections::BTreeMap;
+
+    fn slot_at(slot: serde_json::Value, plugin: &str) -> InsertSlot {
+        InsertSlot { slot, plugin: plugin.into(), bypass: false, params: Value::Null }
+    }
+
+    /// GAIN — RULE-карточка: арифметика до цели, conf не рисуется (1.0
+    /// как маркер); без цели и в балансе карточки нет (спека §3/§5).
+    #[test]
+    fn plan_master_gain_rule_to_platform_target() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        let m = mm(-18.5, -6.0, None, &[("mid", 1e-4)]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &m,
+            None,
+            &[],
+        );
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("GAIN до цели платформы");
+        assert_eq!(g.delta_db, Some(4.5));
+        assert_eq!(g.grade, ProposalGrade::Rule, "RULE: арифметика, не вкус");
+        assert_eq!(g.confidence, 1.0, "conf не рисуется — маркер арифметики");
+        assert_eq!(g.subject, Some(MasterSubject::Master));
+        assert!(g.rationale.contains("микс"), "субъект-слово: {}", g.rationale);
+        // цели нет — GAIN не рождается
+        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::GainBalance));
+        // в цели (|дельта| < 0.5) — карточки нет, честный no-cards
+        let on_target = mm(-14.2, -6.0, None, &[("mid", 1e-4)]);
+        assert!(plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &on_target,
+            None,
+            &[]
+        )
+        .iter()
+        .all(|s| s.kind != MixProposalKind::GainBalance));
+    }
+
+    /// R2-наследие: подъём срезан запасом пика с честной пометкой,
+    /// ослабление вниз клампу не подлежит (спека §8: дожим не предлагаем).
+    #[test]
+    fn plan_master_gain_clamps_to_headroom_and_attenuates() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        // цель −14, материал −19.5 при пике −0.6: нужно +5.5, запас 0.5
+        let m = mm(-19.5, -0.6, None, &[("mid", 1e-4)]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &m,
+            None,
+            &[],
+        );
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("гейн с клампом");
+        assert_eq!(g.delta_db, Some(0.5), "срезано запасом пика");
+        assert!(g.rationale.contains("лимитер"), "{}", g.rationale);
+        assert_eq!(g.lufs_delta, Some(5.5), "полная дельта в метриках");
+        // громче цели — вниз без клампа
+        let loud = mm(-12.0, -6.0, None, &[("mid", 1e-4)]);
+        let g = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &loud,
+            None,
+            &[],
+        )
+        .into_iter()
+        .find(|s| s.kind == MixProposalKind::GainBalance)
+        .expect("ослабление до цели");
+        assert_eq!(g.delta_db, Some(-2.0));
+        assert!(!g.rationale.contains("лимитер"));
+    }
+
+    /// CEILING — RULE по TP-арифметике: занятый слот максимайзером =
+    /// карточка правки (slot Some), свободно = вставка (slot None);
+    /// пик в запасе — карточки нет (спека §2.4/§5).
+    #[test]
+    fn plan_ceiling_rule_edit_vs_insert() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        let m = mm(-14.0, -0.3, None, &[("mid", 1e-4)]);
+        // нет максимайзера — вставка
+        let seeds = plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[]);
+        let c = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::CeilingLimit)
+            .expect("CEILING при TP > −1.0");
+        assert_eq!(c.slot, None, "свободно — движок выберет слот");
+        assert_eq!(c.plugin.as_deref(), Some("maximizer"));
+        assert_eq!(
+            c.plugin_params.as_ref().unwrap().get("ceiling"),
+            Some(&serde_json::json!(-1.0))
+        );
+        assert!(c.rationale.contains("вставить maximizer"));
+        // демо-максимайзер в слоте 0 — правка существующего
+        let chains = vec![slot_at(serde_json::json!(0), "maximizer")];
+        let c = plan_master_cards(MasterSubject::Master, None, &track, &m, None, &chains)
+            .into_iter()
+            .find(|s| s.kind == MixProposalKind::CeilingLimit)
+            .expect("CEILING-правка");
+        assert_eq!(c.slot, Some(0));
+        assert!(
+            c.rationale.contains("стоит maximizer") && c.rationale.contains("не второй лимитер"),
+            "спека §2.4 — rationale называет предмет: {}",
+            c.rationale
+        );
+        // пик в запасе — RULE не рождается
+        let quiet_peak = mm(-14.0, -2.4, None, &[("mid", 1e-4)]);
+        assert!(plan_master_cards(MasterSubject::Master, None, &track, &quiet_peak, None, &chains)
+            .iter()
+            .all(|s| s.kind != MixProposalKind::CeilingLimit));
+        // максимайзер в буквенном слоте — контракту не покрыт: вставка
+        let letter_chain = vec![slot_at(serde_json::json!("a"), "maximizer")];
+        let c = plan_master_cards(MasterSubject::Master, None, &track, &m, None, &letter_chain)
+            .into_iter()
+            .find(|s| s.kind == MixProposalKind::CeilingLimit)
+            .expect("CEILING при буквенном слоте");
+        assert_eq!(c.slot, None, "буквенный слот не правим — вставка");
+    }
+
+    /// TONAL (мастер, GUESS 0.45–0.6): самый большой разрыв к лупу → полка
+    /// eq_7band; без эталона — карточки нет; неизвестная полоса — ручки не
+    /// выдумываем (спека §4.3/§5/§0.6).
+    #[test]
+    fn plan_tonal_shape_from_bands_delta() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        let m = mm(-14.0, -4.0, None, &[("sub_bass", 1e-3), ("mid", 1e-4)]);
+        let loop_bands = BTreeMap::from([
+            ("sub_bass".to_string(), 1e-4),
+            ("mid".to_string(), 1e-4),
+        ]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &m,
+            Some(&loop_bands),
+            &[],
+        );
+        let t = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::TonalShape)
+            .expect("TONAL по разрыву к лупу");
+        assert_eq!(
+            t.plugin_params.as_ref().unwrap().get("low_shelf_gain"),
+            Some(&serde_json::json!(2.5)),
+            "разрыв +10 дБ → четверть = +2.5"
+        );
+        assert_eq!(t.band_delta, Some(10.0));
+        assert!(
+            (0.45..=0.6).contains(&t.confidence),
+            "GUESS-диапазон спеки: {}",
+            t.confidence
+        );
+        assert_eq!(t.grade, ProposalGrade::Guess);
+        assert_eq!(t.plugin.as_deref(), Some("eq_7band"));
+        assert_eq!(t.subject, Some(MasterSubject::Master));
+        // занятый слот eq — правка существующего
+        let chains = vec![slot_at(serde_json::json!(5), "eq_7band")];
+        let t = plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &m,
+            Some(&loop_bands),
+            &chains,
+        )
+        .into_iter()
+        .find(|s| s.kind == MixProposalKind::TonalShape)
+        .expect("TONAL при занятом eq");
+        assert_eq!(t.slot, Some(5));
+        // разрывы < 3 дБ — суждения нет
+        let quiet = mm(-14.0, -4.0, None, &[("sub_bass", 1.1e-4), ("mid", 1e-4)]);
+        assert!(plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &quiet,
+            Some(&loop_bands),
+            &[],
+        )
+        .iter()
+        .all(|s| s.kind != MixProposalKind::TonalShape));
+        // эталона нет — TONAL не рождается (graceful, §0.6)
+        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::TonalShape));
+        // разрыв в полосе без ручки eq — карточку не выдумываем
+        let odd = mm(-14.0, -4.0, None, &[("мусорная_полоса", 1e-2)]);
+        let odd_loop = BTreeMap::from([("мусорная_полоса".to_string(), 1e-4)]);
+        assert!(plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &odd,
+            Some(&odd_loop),
+            &[],
+        )
+        .iter()
+        .all(|s| s.kind != MixProposalKind::TonalShape));
+    }
+
+    /// SHELF/SUB (луп, GUESS 0.35–0.5): суб против медианы СВОИХ полос,
+    /// cut; на мастере не рождается (там TONAL — спека §3 vs §4).
+    #[test]
+    fn plan_shelf_sub_from_internal_profile() {
+        let track = tl(9, "loop_am90", "audio", Some(0.0), None);
+        let m = mm(-9.5, -8.7, None, &[("sub_bass", 1e-2), ("bass", 1e-3), ("mid", 1e-3)]);
+        let seeds = plan_master_cards(MasterSubject::LoopTrack, None, &track, &m, None, &[]);
+        let s = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::ShelfSub)
+            .expect("SHELF/SUB при перекачанном субе");
+        // разрыв +10 дБ → cut −4.0, кламп −3.0
+        assert_eq!(
+            s.plugin_params.as_ref().unwrap().get("low_shelf_gain"),
+            Some(&serde_json::json!(-3.0))
+        );
+        assert!(s.rationale.contains("из твоего же лупа"), "{}", s.rationale);
+        assert!((0.35..=0.5).contains(&s.confidence), "GUESS-диапазон: {}", s.confidence);
+        assert_eq!(s.subject, Some(MasterSubject::LoopTrack));
+        // суб в норме (разрыв < 3 дБ) — карточки нет
+        let balanced = mm(-9.5, -8.7, None, &[("sub_bass", 1e-3), ("bass", 1e-3), ("mid", 1e-3)]);
+        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &balanced, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::ShelfSub));
+        // один суб-бас без остальных полос — сравнивать не с чем
+        let lonely = mm(-9.5, -8.7, None, &[("sub_bass", 1e-2)]);
+        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &lonely, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::ShelfSub));
+        // на мастере этот планер ветки нет — TONAL/SHELF из профиля не рождаются
+        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::ShelfSub));
+    }
+
+    /// GLUE (GUESS 0.4–0.5): crest ≥ 12 → compressor ratio 2:1 mix 40%;
+    /// компрессор уже в цепи — правка его ручек; нет crest — карточки нет.
+    #[test]
+    fn plan_glue_from_crest() {
+        let track = tl(9, "loop_am90", "audio", Some(0.0), None);
+        let m = mm(-9.5, -8.7, Some(16.2), &[("mid", 1e-4)]);
+        let seeds = plan_master_cards(MasterSubject::LoopTrack, None, &track, &m, None, &[]);
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GlueCompress)
+            .expect("GLUE при высоком crest");
+        let params = g.plugin_params.as_ref().unwrap();
+        assert_eq!(params.get("ratio"), Some(&serde_json::json!(2.0)));
+        assert_eq!(params.get("mix"), Some(&serde_json::json!(0.4)));
+        assert!(
+            (0.4..=0.5).contains(&g.confidence),
+            "GUESS-диапазон: {}",
+            g.confidence
+        );
+        assert!(g.rationale.contains("crest"), "{}", g.rationale);
+        // компрессор в слоте 3 — правка
+        let chains = vec![slot_at(serde_json::json!(3), "compressor")];
+        let g = plan_master_cards(MasterSubject::LoopTrack, None, &track, &m, None, &chains)
+            .into_iter()
+            .find(|s| s.kind == MixProposalKind::GlueCompress)
+            .expect("GLUE-правка существующего");
+        assert_eq!(g.slot, Some(3));
+        // динамика в норме / crest не измерен — карточки нет
+        let tight = mm(-9.5, -8.7, Some(9.0), &[("mid", 1e-4)]);
+        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &tight, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::GlueCompress));
+        let no_crest = mm(-9.5, -8.7, None, &[("mid", 1e-4)]);
+        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &no_crest, None, &[])
+            .iter()
+            .all(|s| s.kind != MixProposalKind::GlueCompress));
+    }
+
+    /// Порядок карточек = сигнальный порядок цепи: GAIN → CEILING → полка →
+    /// GLUE (спека §2.5); каждая несёт сорт и субъекта.
+    #[test]
+    fn plan_master_cards_order_is_signal_chain() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        let m = mm(-18.5, -0.3, Some(14.0), &[("sub_bass", 1e-3)]);
+        let loop_bands = BTreeMap::from([("sub_bass".to_string(), 1e-4)]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &m,
+            Some(&loop_bands),
+            &[],
+        );
+        let kinds: Vec<MixProposalKind> = seeds.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                MixProposalKind::GainBalance,
+                MixProposalKind::CeilingLimit,
+                MixProposalKind::TonalShape,
+                MixProposalKind::GlueCompress,
+            ],
+            "сигнальный порядок: {:?}",
+            kinds
+        );
+        assert!(seeds.iter().all(|s| s.subject == Some(MasterSubject::Master)));
+        // сорта не перемешаны: RULE — GAIN/CEILING, GUESS — полка/GLUE
+        assert_eq!(seeds[0].grade, ProposalGrade::Rule);
+        assert_eq!(seeds[1].grade, ProposalGrade::Rule);
+        assert_eq!(seeds[2].grade, ProposalGrade::Guess);
+        assert_eq!(seeds[3].grade, ProposalGrade::Guess);
     }
 }

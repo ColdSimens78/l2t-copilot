@@ -358,10 +358,10 @@ pub struct ImportTrackInput {
 
 // --------------------------------------- Master-словарь (C12, v0.4.x) ----
 
-/// Входы master-словаря (v0.4.x, C12): passthrough движковых mix.insert*
-/// поверх живой сессии. slot — числовой 0..9 (буквенные a..j и
-/// «instrument»-слот движка в v0 не покрываются). track — имя трека
-/// (движковые команды адресуют по имени, probe «Master 1»).
+// Входы master-словаря (v0.4.x, C12): passthrough движковых mix.insert*
+// поверх живой сессии. slot — числовой 0..9 (буквенные a..j и
+// «instrument»-слот движка в v0 не покрываются). track — имя трека
+// (движковые команды адресуют по имени, probe «Master 1»).
 
 /// Вставить плагин в свободный слот. params — ручки плагина; значения
 /// только числовые (движок отвергает не-числа — проверяется ядром).
@@ -493,6 +493,18 @@ pub enum MixProposalKind {
     /// Диагностика живой сессии (v0.4, C10): трек заглушен / активен solo
     /// (без применения — проверить руками в SoundCraft).
     MuteCheck,
+    /// Потолок пика (мастеринг, спека ui-mastering-v0 §5, RULE): TP > −1 dBTP
+    /// — maximizer ceiling −1.0 (правка существующего слота или вставка).
+    CeilingLimit,
+    /// Тональный шейп (мастеринг §4, GUESS 0.45–0.6): bands_delta микса
+    /// к лупу — полка eq_7band на самый большой разрыв.
+    TonalShape,
+    /// Суб/полка лупа (мастеринг §3, GUESS 0.35–0.5): суб-бас против
+    /// медианы остальных полос собственного спектра — cut low_shelf.
+    ShelfSub,
+    /// Склейка динамики (мастеринг §3/§4, GUESS 0.4–0.5): высокий crest —
+    /// compressor ratio 2:1, mix 40%.
+    GlueCompress,
 }
 
 /// Источник предложений (v0.4, C10): анализ bounce-файла или живая
@@ -507,6 +519,53 @@ pub enum MixSource {
     /// По живой сессии (v0.4, mix_suggest_session) — бейдж «по сессии».
     #[serde(rename = "session")]
     Session,
+    /// По мастер-замеру (v0.4.x, master_suggest): analyzer на субъекте
+    /// (луп дорожкой / bounce мастера) + цепи движка — бейдж вкладки [Master].
+    #[serde(rename = "master")]
+    Master,
+}
+
+/// Субъект мастеринга (спека ui-mastering-v0 §3/§4): трек лупа
+/// (сценарий 1 — цепь на дорожке лупа) или Master-шина (сценарий 2 —
+/// весь проект).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MasterSubject {
+    /// Сценарий 1: луп, добавленный дорожкой — цепь на треке лупа.
+    #[serde(rename = "loop_track")]
+    LoopTrack,
+    /// Сценарий 2: Master-шина собранного проекта.
+    #[serde(rename = "master")]
+    Master,
+}
+
+/// Сорт честности карточки (спека master §0.1/§5): RULE — детерминированная
+/// арифметика из измерений (conf не рисуется), GUESS — суждение из
+/// соотношений материала (conf 0.35–0.6, rationale обязателен). Отсутствие
+/// поля на проводе (старые карточки v0.3/v0.4) = суждение: карточки микса —
+/// эвристики, «ПРАВИЛО» ставит только master_suggest явно.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProposalGrade {
+    /// Арифметика из измерений: громкость до цели, потолок по пику.
+    #[serde(rename = "rule")]
+    Rule,
+    /// Вкус машины по соотношениям материала — послушать A/B до решения.
+    #[default]
+    #[serde(rename = "guess")]
+    Guess,
+}
+
+/// Вход master_suggest (спека master §3/§4): субъект + цель платформы для
+/// RULE-гейна (без цели GAIN не рождается) + имя трека-субъекта (loop_track:
+/// по умолчанию резолвится из эталона лупа; master — шина сессии).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MasterSuggestInput {
+    pub subject: MasterSubject,
+    #[serde(default)]
+    pub target: Option<MasterTarget>,
+    #[serde(default)]
+    pub track: Option<String>,
 }
 
 /// Целевой трек предложения.
@@ -529,6 +588,11 @@ pub struct MixCurrent {
 pub struct MixProposed {
     pub delta_db: Option<f64>,
     pub pan: Option<f64>,
+    /// Ручки модуля цепи (мастеринг): `{"ceiling": -1.0}`, `{"ratio": 2.0,
+    /// "mix": 0.4}`, `{"low_shelf_gain": …}` — только числа (правило
+    /// insert_params, движок отвергает не-числа).
+    #[serde(default)]
+    pub plugin_params: Option<BTreeMap<String, Value>>,
 }
 
 /// Числа-доказательства (спека §0.2: «формула из метрик», не «поверь мне»).
@@ -568,6 +632,22 @@ pub struct MixProposal {
     /// бейдж панели. Отсутствие поля (старый провод) = bounce.
     #[serde(default)]
     pub mode: MixSource,
+    /// Сорт честности (мастеринг, спека §5): rule — бейдж «ПРАВИЛО» без
+    /// conf-полосы, guess — «СУЖДЕНИЕ» с conf. Отсутствие поля (старый
+    /// провод) = суждение.
+    #[serde(default)]
+    pub grade: ProposalGrade,
+    /// Слот цепи (мастеринг): Some(n) — правка существующего слота
+    /// (apply = insert_params, pre-state UI снимает при примене, §2),
+    /// None — вставка (apply = mix.insert, движок выберет свободный слот).
+    #[serde(default)]
+    pub slot: Option<u8>,
+    /// Модуль цепи (мастеринг): "maximizer" / "eq_7band" / "compressor".
+    #[serde(default)]
+    pub plugin: Option<String>,
+    /// Субъект карточки (мастеринг) — бейдж LOOP/PROJECT вкладки [Master].
+    #[serde(default)]
+    pub subject: Option<MasterSubject>,
 }
 
 /// Сводка микса на момент mix_suggest.
@@ -919,7 +999,7 @@ mod tests {
             target: MixTarget { track_id: 28, track_name: "Master 1".into() },
             kind: MixProposalKind::GainBalance,
             current: MixCurrent { volume_db: Some(0.0), pan: None },
-            proposed: MixProposed { delta_db: Some(1.5), pan: None },
+            proposed: MixProposed { delta_db: Some(1.5), pan: None, plugin_params: None },
             delta_display: "+1.5 дБ".into(),
             rationale: "микс на 1.5 дБ тише лупа".into(),
             metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None, true_peak: Some(-4.35) },
@@ -927,6 +1007,10 @@ mod tests {
             source: "l2t-core: mix_snapshot + analyzer compare".into(),
             fingerprint: Some("0123abcd".into()),
             mode: MixSource::Bounce,
+            grade: ProposalGrade::Guess,
+            slot: None,
+            plugin: None,
+            subject: None,
         };
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["id"], serde_json::json!("mix-1-0"));
@@ -937,11 +1021,12 @@ mod tests {
         assert_eq!(v["metrics"]["true_peak"], serde_json::json!(-4.35));
         assert_eq!(v["fingerprint"], serde_json::json!("0123abcd"), "R7");
         assert_eq!(v["mode"], serde_json::json!("bounce"), "v0.4");
+        assert_eq!(v["grade"], serde_json::json!("guess"), "v0.4.x мастеринг");
         let back: MixProposal = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
 
-        // обратная совместимость v0.3: провод без fingerprint и mode
-        // (старый клиент) читается — сверки и бейджа не будет
+        // обратная совместимость v0.3: провод без fingerprint/mode/grade и
+        // слотовых полей (старый клиент) читается — сверки и бейджа не будет
         let legacy: MixProposal = serde_json::from_value(serde_json::json!({
             "id": "mix-legacy", "target": {"track_id": 7, "track_name": "Bass"},
             "kind": "pan_split", "current": {"volume_db": null, "pan": 0.0},
@@ -951,6 +1036,76 @@ mod tests {
         })).unwrap();
         assert_eq!(legacy.fingerprint, None, "отсутствие fp — легально (serde default)");
         assert_eq!(legacy.mode, MixSource::Bounce, "отсутствие mode — bounce по умолчанию");
+        assert_eq!(
+            legacy.grade,
+            ProposalGrade::Guess,
+            "отсутствие grade — суждение: карточки микса — эвристики"
+        );
+        assert_eq!(legacy.slot, None);
+        assert_eq!(legacy.plugin, None);
+        assert_eq!(legacy.subject, None);
+        assert_eq!(legacy.proposed.plugin_params, None);
+    }
+
+    /// v0.4.x (мастеринг): слотовая карточка несёт сорт честности, модуль
+    /// цепи, слот и ручки — весь pre-state-потЕНциал до примена (спека §2/§5).
+    #[test]
+    fn master_card_carries_grade_slot_plugin_and_params() {
+        let mut params = std::collections::BTreeMap::new();
+        params.insert("ceiling".into(), serde_json::json!(-1.0));
+        let p = MixProposal {
+            id: "master-1-0".into(),
+            target: MixTarget { track_id: 28, track_name: "Master 1".into() },
+            kind: MixProposalKind::CeilingLimit,
+            current: MixCurrent { volume_db: None, pan: None },
+            proposed: MixProposed { delta_db: None, pan: None, plugin_params: Some(params.clone()) },
+            delta_display: "потолок → −1.0 dBTP".into(),
+            rationale: "пик −0.3 выше потолка −1.0: на Master 1 стоит maximizer —
+                предлагаю его ceiling, а не второй лимитер"
+                .into(),
+            metrics: MixMetrics { lufs_delta: None, band_delta: None, true_peak: Some(-0.3) },
+            // RULE: conf не рисуется — 1.0 как маркер «арифметика»
+            confidence: 1.0,
+            source: "l2t-core: мастер-замер (analyzer + движок)".into(),
+            fingerprint: Some("0123abcd".into()),
+            mode: MixSource::Master,
+            grade: ProposalGrade::Rule,
+            slot: Some(0),
+            plugin: Some("maximizer".into()),
+            subject: Some(MasterSubject::Master),
+        };
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["kind"], serde_json::json!("ceiling_limit"));
+        assert_eq!(v["grade"], serde_json::json!("rule"));
+        assert_eq!(v["slot"], serde_json::json!(0));
+        assert_eq!(v["plugin"], serde_json::json!("maximizer"));
+        assert_eq!(v["subject"], serde_json::json!("master"));
+        assert_eq!(v["mode"], serde_json::json!("master"));
+        assert_eq!(v["proposed"]["plugin_params"]["ceiling"], serde_json::json!(-1.0));
+        let back: MixProposal = serde_json::from_value(v).unwrap();
+        assert_eq!(back, p);
+    }
+
+    /// v0.4.x (мастеринг): вход master_suggest — {subject, target?, track?};
+    /// только субъект обязателен (цель и трек имеют честные дефолты).
+    #[test]
+    fn master_suggest_input_defaults_target_and_track() {
+        let minimal: MasterSuggestInput =
+            serde_json::from_value(serde_json::json!({"subject": "loop_track"})).unwrap();
+        assert_eq!(minimal.subject, MasterSubject::LoopTrack);
+        assert_eq!(minimal.target, None);
+        assert_eq!(minimal.track, None);
+        let full: MasterSuggestInput = serde_json::from_value(serde_json::json!({
+            "subject": "master", "target": "spotify", "track": "Master 1"
+        }))
+        .unwrap();
+        assert_eq!(full.subject, MasterSubject::Master);
+        assert_eq!(full.target, Some(MasterTarget::Spotify));
+        assert_eq!(full.track.as_deref(), Some("Master 1"));
+        let bad = serde_json::from_value::<MasterSuggestInput>(serde_json::json!({
+            "subject": "bass"
+        }));
+        assert!(bad.is_err(), "чужой субъект — ошибка формы, а не молчание");
     }
 
     /// v0.3 (C8): типы предложений на проводе — snake_case.
@@ -962,9 +1117,28 @@ mod tests {
             (MixProposalKind::MasterTarget, "master_target"),
             (MixProposalKind::PhaseCheck, "phase_check"),
             (MixProposalKind::MuteCheck, "mute_check"),
+            (MixProposalKind::CeilingLimit, "ceiling_limit"),
+            (MixProposalKind::TonalShape, "tonal_shape"),
+            (MixProposalKind::ShelfSub, "shelf_sub"),
+            (MixProposalKind::GlueCompress, "glue_compress"),
         ] {
             assert_eq!(serde_json::to_value(kind).unwrap(), serde_json::json!(wire));
         }
+    }
+
+    /// v0.4.x (мастеринг): сорт честности на проводе — rule/guess.
+    #[test]
+    fn proposal_grade_serializes_rule_guess() {
+        assert_eq!(
+            serde_json::to_value(ProposalGrade::Rule).unwrap(),
+            serde_json::json!("rule")
+        );
+        assert_eq!(
+            serde_json::to_value(ProposalGrade::Guess).unwrap(),
+            serde_json::json!("guess")
+        );
+        let legacy: ProposalGrade = serde_json::from_value(serde_json::json!("guess")).unwrap();
+        assert_eq!(legacy, ProposalGrade::Guess);
     }
 
     /// v0.4 (C10): MixSuggestions несёт источник списка; summary —
