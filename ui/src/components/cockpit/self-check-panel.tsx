@@ -275,8 +275,8 @@ export function SelfCheckPanel() {
                 ))}
               </ul>
             </Display>
-            {/* «Что делать» — над деталями (метр, полосы): на стартовом размере окна блок
-                с кнопками фикса и сам метр видны без прокрутки */}
+            {/* «Что делать» — над деталями: на стартовом размере окна блок с кнопками фикса
+                виден без прокрутки */}
             {clash || (loud && offTarget) ? (
               <section aria-label="Что делать" className="bg-sunken flex flex-col gap-1.5 rounded p-2 text-xs">
                 {clash ? (
@@ -333,7 +333,6 @@ export function SelfCheckPanel() {
               </section>
             ) : null}
 
-
             {mastering ? (
               <section
                 aria-label="Цель громкости"
@@ -383,12 +382,7 @@ export function SelfCheckPanel() {
                   </p>
                 ) : null}
               </section>
-            ) : (
-              <section aria-label="Громкость микса" className="bg-raised rounded border border-ink p-2">
-                <NeedleMeter lufs={mix} />
-              </section>
-            )}
-
+            ) : null}
             <section>
               <Caps>Полосы · что добавили слои</Caps>
               {Object.keys(report.bands_delta).length === 0 ? (
@@ -404,6 +398,14 @@ export function SelfCheckPanel() {
               )}
             </section>
 
+            {/* стрелка без экспорта — деталь за сгибом: над сгибом остаются лампы, вердикты и
+                «Что делать» (progressive disclosure) */}
+            {mastering ? null : (
+              <section aria-label="Громкость микса" className="bg-raised rounded border border-ink p-2">
+                <Caps>Громкость микса</Caps>
+                <NeedleMeter className="mt-1" lufs={mix} />
+              </section>
+            )}
           </div>
         ) : (
           <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
