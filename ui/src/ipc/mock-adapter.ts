@@ -72,6 +72,8 @@ export type FaultKind =
   | "error_on_next"
   | "selfcheck_key_fail"
   | "selfcheck_loud_warn"
+  /** Пустой план mix_suggest — честный ответ ядра (no-suggestions): следующим вызовом. */
+  | "mix_no_suggestions"
   /** Битый manifest.json (R4): следующим чтением get_acceptance_stats. */
   | "manifest_corrupt"
   /**
@@ -822,7 +824,7 @@ export const mockAdapter: CockpitApi & {
   },
 
   async mixSuggest({ bounce_path }: MixSuggestInput): Promise<MixSuggestions> {
-    return runCommand("mix_suggest", async () => {
+    return runCommand("mix_suggest", async (fault) => {
       await delay(900);
       // порядок проверок — как в ядре (R6): сначала эталон лупа, затем движок,
       // и только потом анализ баунса
@@ -835,7 +837,10 @@ export const mockAdapter: CockpitApi & {
       // R5 (правило 1 шины): баунс вне workspace ядро копирует в staging/loops
       // и анализирует копию — отказа нет, мок принимает путь как есть
       const bounce_lufs = lastBounceLufs();
-      const suggestions = planMixProposals(LOOP_LUFS, bounce_lufs, bounceTruePeak(bounce_path));
+      const suggestions =
+        fault === "mix_no_suggestions"
+          ? []
+          : planMixProposals(LOOP_LUFS, bounce_lufs, bounceTruePeak(bounce_path));
       state.mixSuggestions = suggestions;
       return {
         summary: {
