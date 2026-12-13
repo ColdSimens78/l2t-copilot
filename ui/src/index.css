@@ -18,6 +18,7 @@
 @import "@fontsource/bricolage-grotesque/600.css";
 @import "@fontsource/bricolage-grotesque/700.css";
 @import "@fontsource/instrument-serif/400.css";
+@import "@fontsource/instrument-serif/400-italic.css";
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -301,6 +302,8 @@
   --color-part-chords: var(--part-chords);
   --color-part-drums: var(--part-drums);
   --color-track-foreign: var(--track-foreign);
+  --color-seam-dark: var(--seam-dark);
+  --color-seam-light: var(--seam-light);
 
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -310,6 +313,27 @@
 
   /* Channel Rack: обводка-навигация из Loop X-Ray («→ К каналам») */
   --animate-rack-focus: rack-focus 1.6s ease-out;
+  /* дыхание LED — только у живого ожидания (pending, waking), §5 */
+  --animate-hw-breathe: hw-breathe 3s ease-in-out infinite;
+  @keyframes hw-breathe {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.55;
+    }
+  }
+  /* сегментный метр загорается колонкой: 90 мс на сегмент, задержка — по номеру */
+  --animate-hw-seg-on: hw-seg-on 90ms ease-out both;
+  @keyframes hw-seg-on {
+    from {
+      transform: scaleY(0.25);
+    }
+    to {
+      transform: scaleY(1);
+    }
+  }
   @keyframes rack-focus {
     0%,
     60% {
@@ -358,6 +382,42 @@
     @apply bg-background font-sans text-foreground;
     /* табличные цифры — наследуются всем текстом (§2.2) */
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ── Примитивы «железа» (components/hw) ──────────────────────────────────── */
+
+/* сегментный ряд: каскад через animation-delay, метр растёт от нижней кромки */
+.hw-seg-on {
+  transform-origin: bottom;
+  animation: var(--animate-hw-seg-on);
+}
+
+/* Спекуляр — «свет поймал поверхность» (§8.3): один слой radial-gradient на
+   панель, под содержимым (изолированный контекст, z-index: -1) — клавиши и
+   чипы с непрозрачным лицом его перекрывают, у управлений спекуляра нет.
+   Позицию ведёт lib/use-specular.ts через --mx / --my. */
+.hw-spec {
+  position: relative;
+  isolation: isolate;
+}
+.hw-spec::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 30%), var(--specular), transparent 70%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hw-seg-on {
+    animation: none;
+    transform: none;
+  }
+  .hw-spec::after {
+    content: none;
   }
 }
 

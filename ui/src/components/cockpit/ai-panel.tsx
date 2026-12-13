@@ -4,11 +4,15 @@
  * Self-Check — про микс, Микс — что улучшить, Статистика — доверие агенту
  * во времени. Метки при вкладках: общий свет Self-Check и пульс анализа.
  * Вкладка живёт в store: «→ Микс» из S3/S6 и MASTER-TARGET ведут сюда.
+ *
+ * Колонка корпуса (дизайн-язык §1.1): ряд вкладок на шве, ниже — панель.
  */
 import { useCockpit } from "@/store/cockpit";
 import { LIGHT_LABEL } from "@/lib/lights";
 import { tabPanelProps } from "@/lib/tab-panel";
 import { overallLight, selfCheckRows } from "@/lib/xray";
+import { Led } from "@/components/hw/led";
+import { useSpecular } from "@/lib/use-specular";
 import { LightDot } from "@/components/cockpit/light";
 import { PanelTabs } from "@/components/cockpit/panel-tabs";
 import { MixPanel } from "@/components/cockpit/mix-panel";
@@ -18,11 +22,17 @@ import { AcceptancePanel } from "@/components/cockpit/acceptance-panel";
 
 export function AiPanel() {
   const { aiTab, setAiTab, selfCheck, xray, analyzing } = useCockpit();
+  // свет на лице колонки — некликабельная поверхность (§8.3)
+  const face = useSpecular<HTMLElement>();
   // громкость строки не зависит от замера экспорта — для метки хватает отчёта
   const light = selfCheck ? overallLight(selfCheckRows(selfCheck, xray, null)) : null;
 
   return (
-    <aside aria-label="AI Panel" className="bg-card flex min-h-0 flex-col gap-2 rounded border p-3">
+    <aside
+      aria-label="AI Panel"
+      className="relative flex min-h-0 flex-col bg-surface"
+      ref={face}
+    >
       <PanelTabs
         idPrefix="ai"
         label="AI Panel"
@@ -32,11 +42,7 @@ export function AiPanel() {
             id: "xray",
             label: "X-Ray",
             badge: analyzing ? (
-              <span
-                aria-label="Слушаю луп"
-                className="bg-warning inline-block size-1.5 shrink-0 animate-pulse rounded-full motion-reduce:animate-none"
-                role="img"
-              />
+              <Led breathe label="Слушаю луп" size={6} tone="signal" />
             ) : null,
           },
           {
@@ -49,7 +55,7 @@ export function AiPanel() {
         ]}
         value={aiTab}
       />
-      <div {...tabPanelProps("ai", aiTab)} className="flex min-h-0 flex-1 flex-col">
+      <div {...tabPanelProps("ai", aiTab)} className="flex min-h-0 flex-1 flex-col p-3">
         {aiTab === "xray" ? (
           <XRayPanel />
         ) : aiTab === "check" ? (

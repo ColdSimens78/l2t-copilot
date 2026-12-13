@@ -2,6 +2,11 @@
  * L2T Cockpit — каркас главного окна (спека ui-screens-v0.md §1):
  * TopBar / (Channel Rack | центр S4/S5 | AI Panel S2/S6) / AI Dock
  * + Bus Inspector drawer (S7). Экраны = фокусы зон одного окна.
+ *
+ * Каркас — корпус прибора (дизайн-язык §1.1 «панель, не страница»): рейка
+ * сверху, статусная строка снизу, между ними три модуля-колонки, разделённые
+ * гранью. Модуль стоит на своём месте; никаких «карточек-пузырей», плывущих
+ * по странице.
  */
 import { ApiContext, currentAdapter } from "@/ipc/api";
 import { CockpitProvider, useCockpit } from "@/store/cockpit";
@@ -33,7 +38,7 @@ const WARMING_SHOW_MS = 600;
 function Center() {
   const { xray, xrayError, hasProject } = useCockpit();
   return (
-    <main className="bg-card flex min-h-0 flex-col rounded border">
+    <main className="relative flex min-h-0 flex-col border-r border-ink bg-surface">
       {xray || (!xrayError && hasProject) ? <CenterStage /> : <DropZone />}
     </main>
   );
@@ -45,12 +50,12 @@ function Shell() {
   const { warming } = useCockpit();
   const restoring = useDelayed(warming, WARMING_SHOW_MS);
   return (
-    <div className="bg-background text-foreground flex h-svh flex-col gap-2 p-3">
+    <div className="bg-surface text-ink flex h-svh flex-col">
       <TopBar />
       <div
         aria-busy={restoring || undefined}
         className={cn(
-          "relative grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] gap-2 transition-opacity",
+          "relative grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] transition-opacity",
           restoring && "opacity-60",
         )}
       >
@@ -61,7 +66,7 @@ function Shell() {
         <BusInspector />
         {restoring ? (
           <p
-            className="bg-popover text-popover-foreground pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-xs shadow-lg"
+            className="bg-raised text-ink absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded border border-ink px-3 py-1.5 text-xs"
             role="status"
           >
             Восстанавливаю вчерашний проект — движок прогревается…

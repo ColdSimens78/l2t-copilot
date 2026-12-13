@@ -4,11 +4,17 @@
  * дольше 10 с — честная подпись, история — в drawer. [отменить] v0 =
  * «отменить показ». Претендовать на фокус окна НЕ должен (Tauri #11814 —
  * проектируем без no-focus требований).
+ *
+ * Статусная строка прибора (дизайн-язык §3): тёмная дисплей-полоса 48 px,
+ * mono; статус несёт LED-точка операции — работающий ИИ дышит оранжевым,
+ * таймаут — янтарная, ошибка — красная, готово — зелёная; глифов в строке нет.
  */
 import { useEffect, useState } from "react";
 
 import { useCockpit } from "@/store/cockpit";
-import { cn } from "@/lib/utils";
+import { DISPLAY_SEMANTICS } from "@/lib/display-semantics";
+import { Led, type LedTone } from "@/components/hw/led";
+import { Button } from "@/components/ui/button";
 
 const PENDING_DELAY = 300;
 const LONG_PENDING = 10_000;
@@ -33,37 +39,32 @@ export function AiDock() {
       ? `${dockPending!.tool}: ${dockPending!.command} — дольше 10 с; история в drawer`
       : dockPending!.text
     : (dockLine?.text ?? "ИИ: ожидание — ручной режим");
-  const tone =
-    icon === "ok" || icon === "inspect"
-      ? "text-success"
-      : icon === "timeout" || icon === "pending"
-        ? "text-warning"
-        : icon === "error"
-          ? "text-destructive"
-          : "text-card-foreground";
+  const tone: LedTone =
+    icon === "pending"
+      ? "signal"
+      : icon === "ok" || icon === "inspect"
+        ? "ok"
+        : icon === "timeout"
+          ? "warn"
+          : icon === "error"
+            ? "error"
+            : "off";
 
   return (
     <footer
       aria-live="polite"
-      className="bg-card flex items-center gap-2 rounded border px-3 py-2 font-mono text-xs"
+      className="bg-display text-display-text flex h-12 shrink-0 items-center gap-2.5 border-t border-ink px-3.5 font-mono text-xs"
+      style={DISPLAY_SEMANTICS}
     >
-      <span
-        aria-hidden
-        className={cn(
-          "size-2 rounded-full",
-          pendingVisible ? "bg-warning animate-pulse" : icon === "ok" || icon === "inspect" ? "bg-success" : "bg-muted-foreground",
-        )}
-      />
-      <span className={cn("min-w-0 flex-1 truncate", tone)} title={text}>
+      <Led breathe={icon === "pending"} label={pendingVisible ? "ИИ работает" : undefined} size={7} tone={tone} />
+      <span className="min-w-0 flex-1 truncate" title={text}>
         {text}
       </span>
-      {dockBackground > 0 ? (
-        <span className="text-muted-foreground">фоновых: {dockBackground}</span>
-      ) : null}
+      {dockBackground > 0 ? <span className="text-display-muted">фоновых: {dockBackground}</span> : null}
       {pendingVisible || dockLine ? (
-        <button className="text-muted-foreground underline" onClick={dismissDock}>
+        <Button onClick={dismissDock} size="xs" variant="display">
           отменить показ
-        </button>
+        </Button>
       ) : null}
     </footer>
   );

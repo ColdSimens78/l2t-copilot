@@ -1,14 +1,17 @@
 /**
  * S3 · Channel Rack (StagingPanel, спека §1/S3): 3 генератора = 3 канала +
- * Source Loop как четвёртый, 🔒 референс. Темп и тональность каналов —
- * сессия движка, пока она их не приняла — Loop X-Ray. «Принять всё готовое»
- * — единственная кнопка панели, меняющая DAW-сессию сразу для всех каналов.
+ * Source Loop как четвёртый, референс. Темп и тональность каналов — сессия
+ * движка, пока она их не приняла — Loop X-Ray. «Принять всё готовое» —
+ * единственная кнопка панели, меняющая DAW-сессию сразу для всех каналов.
+ *
+ * Колонка корпуса (дизайн-язык §1.1): шапка-гравировка на шве, ниже — каналы.
  */
 import type { CSSProperties } from "react";
 import { Download } from "lucide-react";
 import type { PartId } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { PART_ORDER, describeContext } from "@/lib/parts";
+import { useSpecular } from "@/lib/use-specular";
 import { Button } from "@/components/ui/button";
 import { PartChannel } from "@/components/cockpit/part-channel";
 import { SourceLoopCard } from "@/components/cockpit/source-loop-card";
@@ -28,6 +31,8 @@ const SCROLL_FADE: CSSProperties = {
 
 export function ChannelRack() {
   const { musicContext, rackFocusAt, acceptAllReady, channels, hostStatus } = useCockpit();
+  // свет на лице колонки — некликабельная поверхность (§8.3)
+  const face = useSpecular<HTMLElement>();
   const engineUp = hostStatus === "up";
 
   const ready = PART_ORDER.filter((part: PartId) => {
@@ -39,19 +44,23 @@ export function ChannelRack() {
     : "— BPM";
 
   return (
-    <section aria-label="Channel Rack" className="bg-card relative flex min-h-0 flex-col rounded border p-3">
-      {/* навигация из Loop X-Ray («→ К каналам»): короткая обводка Rack */}
+    <section
+      aria-label="Channel Rack"
+      className="relative flex min-h-0 flex-col border-r border-ink bg-surface"
+      ref={face}
+    >
+      {/* навигация из Loop X-Ray («→ К каналам»): короткая обводка колонки */}
       {rackFocusAt !== 0 ? (
         <span
           aria-hidden
-          className="animate-rack-focus pointer-events-none absolute inset-0 rounded motion-reduce:hidden"
+          className="animate-rack-focus pointer-events-none absolute inset-0 z-10 motion-reduce:hidden"
           key={rackFocusAt}
         />
       ) : null}
-      <header className="flex items-center justify-between gap-2">
-        <h2 className="text-card-foreground text-sm font-semibold">Channel Rack</h2>
+      <header className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-seam-dark pr-3 pl-3 shadow-[0_1px_0_var(--seam-light)]">
+        <h2 className="text-[13px] leading-none font-semibold text-ink">Channel Rack</h2>
         <span
-          className="text-muted-foreground truncate font-mono text-[11px]"
+          className="font-mono text-[10px] leading-none text-ink-soft truncate"
           title={
             musicContext?.source === "session"
               ? "Темп и тональность — из сессии движка (источник истины)"
@@ -62,7 +71,7 @@ export function ChannelRack() {
         </span>
       </header>
       <div
-        className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden"
+        className="mt-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden px-3"
         style={SCROLL_FADE}
       >
         {PART_ORDER.map((part) => (
@@ -71,7 +80,7 @@ export function ChannelRack() {
         <SourceLoopCard />
       </div>
       <Button
-        className="mt-2 w-full"
+        className="mx-3 my-3 w-[calc(100%-1.5rem)] shrink-0"
         disabled={ready === 0 || !engineUp}
         onClick={() => void acceptAllReady()}
         size="sm"

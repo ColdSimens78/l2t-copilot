@@ -42,8 +42,8 @@ export function CenterStage() {
       {...html5}
       aria-label="Центр"
       className={cn(
-        "relative flex min-h-0 flex-1 flex-col gap-2 p-2 transition-colors",
-        dragOver && "bg-primary/10",
+        "relative flex min-h-0 flex-1 flex-col transition-colors",
+        dragOver && "bg-ink/10",
       )}
       ref={ref}
     >
@@ -66,7 +66,7 @@ export function CenterStage() {
         ]}
         value={view}
       />
-      <div {...tabPanelProps("center", view)} className="flex min-h-0 flex-1 flex-col">
+      <div {...tabPanelProps("center", view)} className="flex min-h-0 flex-1 flex-col p-3">
         {view === "layers" ? <LayersStage /> : <PlaylistView />}
       </div>
       {dragOver ? (

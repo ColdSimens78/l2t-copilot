@@ -4,7 +4,7 @@
  *   host_status; локальный React-state — только эфемерщина (§0.2);
  * - AI Dock: цикл строки ведёт обёртка команды — pending рисуется локально с
  *   момента вызова (bus_log не имеет «start») и виден после 300 мс, итог —
- *   по завершении. bus_log лишь уточняет (таймаут → ⏱ → inspect), поэтому
+ *   по завершении. bus_log лишь уточняет (таймаут → проверка → inspect), поэтому
  *   порядок «ответ / событие» на проводе не важен — строка не залипает;
  * - параллельные операции считаются каждая (фоновых: N−1), в Dock — последняя;
  * - ошибки = toast + кнопка-фикс из каталога §6; таймаут ядро разбирает само,
@@ -54,6 +54,7 @@ import {
 } from "@/lib/parts";
 import { fmt } from "@/lib/format";
 import { resolveLaunch, restoredToast, sessionErrorToast, type LaunchState } from "@/lib/launch";
+import { serialOf } from "@/lib/serial";
 import { readTheme, switchTheme, type Theme } from "@/lib/theme";
 import { targetLabel } from "@/lib/xray";
 import {
@@ -330,6 +331,10 @@ export interface CockpitStore {
   hasProject: boolean;
   /** Эталон лупа из staging — переживает рестарт; null — записи нет. */
   loopReference: LoopRef | null;
+  /** Серийник шильды-паспорта: хэш манифеста, прочитанного на старте окна. */
+  serial: string | null;
+  /** С какого момента движок непрерывно в прогреве (мс); null — не в прогреве. */
+  engineWakingSince: number | null;
   /** [переанализировать]: собрать X-Ray заново по сохранённому пути эталона. */
   reanalyzeReference: () => Promise<void>;
 }
@@ -347,6 +352,13 @@ let toastSeq = 1;
 export function CockpitProvider({ children }: { children: ReactNode }) {
   const api = useApi();
   const [hostStatus, setHostStatus] = useState<BusState["engine"]>("waking");
+  // момент, с которого движок непрерывно греется: отсчёт ведёт тот, кто меняет
+  // статус (событие или pull), — полоса S0 честно показывает, сколько прошло
+  const [engineWakingSince, setEngineWakingSince] = useState<number | null>(null);
+  const applyEngineStatus = useCallback((engine: BusState["engine"]) => {
+    setHostStatus(engine);
+    setEngineWakingSince((since) => (engine === "waking" ? (since ?? Date.now()) : null));
+  }, []);
   const [busState, setBusState] = useState<BusState | null>(null);
   const [loopFile, setLoopFile] = useState<{ name: string; path: string } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -398,6 +410,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   // ── рабочая сессия из окна: старт ──
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
+  const [serial, setSerial] = useState<string | null>(null);
   const [loopReference, setLoopReference] = useState<LoopRef | null>(null);
   /** null — факт запуска ещё не устоялся: движок не поднимался либо снимка сессии нет. */
   const [launchResolved, setLaunchResolved] = useState<LaunchState | null>(null);
@@ -434,13 +447,13 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
     try {
       const next = await api.getBusState();
       setBusState(next);
-      setHostStatus(next.engine);
+      applyEngineStatus(next.engine);
       // S0: запрос показать оверлей пробуждения отработан — движок поднялся
       if (next.engine === "up") setEngineOverlay(false);
     } catch {
       /* шелл ещё поднимается — состояние останется прежним, host_status поправит */
     }
-  }, [api, setEngineOverlay]);
+  }, [api, applyEngineStatus, setEngineOverlay]);
 
   /** pull локальной статистики: открытие вкладки + после локального решения (§3). */
   const refreshAcceptanceStats = useCallback(async () => {
@@ -468,7 +481,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
           setDockLine({
             icon: "timeout",
             ts: event.ts,
-            text: `⏱ ${event.tool}: ${event.command} — таймаут → проверяю состояние…`,
+            text: `${event.tool}: ${event.command} — таймаут → проверяю состояние…`,
           });
         }
         return;
@@ -477,7 +490,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
         setDockLine({
           icon: "inspect",
           ts: event.ts,
-          text: "✓ inspect — операция прошла, ответ потерян",
+          text: "inspect — операция прошла, ответ потерян",
         });
       }
     });
@@ -485,7 +498,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       setChannels((map) => ({ ...map, [event.part]: applyChannelSuggestion(map[event.part], event) }));
     });
     const un3 = api.onHostStatus((event) => {
-      setHostStatus(event.engine);
+      applyEngineStatus(event.engine);
       // при спящем движке сессии нет — поля обнуляются (примечание 6 контракта)
       setBusState((prev) =>
         event.engine === "up"
@@ -505,7 +518,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       un2();
       un3();
     };
-  }, [api, refreshBusState, setEngineOverlay]);
+  }, [api, applyEngineStatus, refreshBusState, setEngineOverlay]);
 
   // Шелл присылает host_status один раз при старте: переход «прогрев → поднят»
   // некому прислать. Пока движок прогревается — проверяем сами; после
@@ -533,6 +546,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setSessionInfo(session);
         setLoopReference(reference);
+        setSerial(serialOf(records));
         setChannels((map) =>
           PART_ORDER.reduce<Record<PartId, ChannelState>>(
             (next, part) => ({ ...next, [part]: restoreVersions(part, next[part], records) }),
@@ -643,12 +657,12 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
         finish({
           icon: "ok",
           ts: Date.now(),
-          text: `✓ ${tool}: ${title} — готово · ${secs} с${tail ? ` ${tail}` : ""}`,
+          text: `${tool}: ${title} — готово · ${secs} с${tail ? ` ${tail}` : ""}`,
         });
         return result;
       } catch (error) {
         const text = errorText(error);
-        finish({ icon: "error", ts: Date.now(), text: `✗ ${tool}: ${title} — ${text}` });
+        finish({ icon: "error", ts: Date.now(), text: `${tool}: ${title} — ${text}` });
         if (!options.quiet) pushToast({ text, fixLabel: "Повторить", fix: options.retry });
         options.onError?.(text);
         return undefined;
@@ -802,7 +816,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
         decideVersion(c, version, "accepted", result.imported_tracks),
       );
       const tracks = result.imported_tracks.join(", ");
-      pushToast({ tone: "ok", text: `✓ ${name} v${version} в сессии — ${tracks || "дорожка создана"}` });
+      pushToast({ tone: "ok", text: `${name} v${version} в сессии — ${tracks || "дорожка создана"}` });
       await refreshBusState();
       // спека acceptance §3: локальное решение → немедленный повторный pull,
       // панель Статистики обновляется в тот же кадр, что бейдж канала
@@ -923,7 +937,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       setLastExport(result);
       pushToast({
         tone: "ok",
-        text: `✓ WAV сохранён — ${result.path.split("/").pop() ?? result.path} (${fmt(result.lufs)} LUFS)`,
+        text: `WAV сохранён — ${result.path.split("/").pop() ?? result.path} (${fmt(result.lufs)} LUFS)`,
       });
     }
   }, [api, pushToast, run]);
@@ -1144,6 +1158,8 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       hasProject,
       loopReference,
       reanalyzeReference,
+      serial,
+      engineWakingSince,
     }),
     [
       hostStatus, busState, engineOverlay, loopFile, analyzing, xray, xrayError, dismissXrayError,
@@ -1159,6 +1175,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       toggleAb, aiTab, checkTargetRequest, requestCheckTab,
       acceptanceStats, acceptanceError, refreshAcceptanceStats,
       sessionInfo, launchResolved, warming, warmingQuiet, hasProject, loopReference, reanalyzeReference,
+      serial, engineWakingSince,
     ],
   );
 
