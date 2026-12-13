@@ -15,6 +15,9 @@ import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-d
 import { tabPanelProps } from "@/lib/tab-panel";
 import { PanelTabs } from "@/components/cockpit/panel-tabs";
 import { Button } from "@/components/ui/button";
+import { Caps } from "@/components/hw/caps";
+import { Empty } from "@/components/hw/empty";
+import { Led } from "@/components/hw/led";
 import { cn } from "@/lib/utils";
 import { PlaylistView } from "@/screens/playlist";
 
@@ -58,7 +61,7 @@ export function CenterStage() {
             label: "Playlist",
             badge:
               trackCount > 0 ? (
-                <span className="bg-muted-foreground/30 rounded-xl px-1.5 font-mono text-[10px] leading-4 text-card-foreground">
+                <span className="bg-sunken text-ink rounded px-1.5 font-mono text-[10px] leading-4">
                   {trackCount}
                 </span>
               ) : null,
@@ -66,13 +69,17 @@ export function CenterStage() {
         ]}
         value={view}
       />
-      <div {...tabPanelProps("center", view)} className="flex min-h-0 flex-1 flex-col p-3">
+      <div
+        {...tabPanelProps("center", view)}
+        className="flex min-h-0 flex-1 flex-col p-3 animate-in fade-in slide-in-from-bottom-0.5 duration-150 motion-reduce:animate-none"
+        key={view}
+      >
         {view === "layers" ? <LayersStage /> : <PlaylistView />}
       </div>
       {dragOver ? (
         <div
           aria-hidden
-          className="bg-background/85 text-card-foreground pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-sm"
+          className="bg-surface/90 text-ink pointer-events-none absolute inset-0 z-10 flex items-center justify-center text-sm"
         >
           Отпусти — разберу как новый луп
         </div>
@@ -94,23 +101,16 @@ function LayersStage() {
       aria-label="Слои"
       className="flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center"
     >
-      <h3 className="text-card-foreground text-sm font-semibold">Слои поверх лупа</h3>
+      <Caps>Слои поверх лупа</Caps>
       {layers.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Нет предложений — сгенерируй в Rack</p>
+        <Empty hint="другой луп — перетащи в центр окна">Нет предложений — сгенерируй в Rack</Empty>
       ) : (
         <ul className="flex flex-col gap-1.5">
           {layers.map(({ part, version }) => (
-            <li
-              className="text-card-foreground flex items-center gap-2 text-sm"
-              key={`${part}:${version.suggestion.version}`}
-            >
-              <span
-                aria-hidden
-                className="size-2 rounded-full"
-                style={{ background: PARTS[part].color }}
-              />
+            <li className="text-ink flex items-center gap-2 text-sm" key={`${part}:${version.suggestion.version}`}>
+              <span aria-hidden className={cn("h-3 w-[3px] shrink-0", PARTS[part].stripe)} />
               {PARTS[part].label}
-              <span className="text-muted-foreground font-mono text-xs">
+              <span className="text-ink-soft font-mono text-xs">
                 v{version.suggestion.version} · {plural(version.suggestion.notes.length, "нота", "ноты", "нот")}
               </span>
               <Decision version={version} />
@@ -118,7 +118,7 @@ function LayersStage() {
           ))}
         </ul>
       )}
-      <p className="text-muted-foreground text-xs">
+      <p className="text-ink-soft text-xs">
         Наложение призрачных нот в Piano Roll — следующий экран; ноты партий пока
         видны в мини-превью каналов.
       </p>
@@ -126,15 +126,22 @@ function LayersStage() {
         <ArrowLeft />
         к Channel Rack
       </Button>
-      <p className="text-muted-foreground/70 text-[11px]">Другой луп — перетащи в центр окна</p>
+      {layers.length > 0 ? (
+        <p className="text-ink-soft text-[11px]">Другой луп — перетащи в центр окна</p>
+      ) : null}
     </section>
   );
 }
 
 function Decision({ version }: { version: ChannelVersion }) {
   if (version.decision === "accepted") {
-    return <span className="text-success text-xs">в сессии{version.tracks?.length ? ` · ${version.tracks.join(", ")}` : ""}</span>;
+    return (
+      <span className="text-ok flex items-center gap-1 text-xs">
+        <Led size={6} tone="ok" />
+        в сессии{version.tracks?.length ? ` · ${version.tracks.join(", ")}` : ""}
+      </span>
+    );
   }
-  if (version.decision === "rejected") return <span className="text-muted-foreground text-xs">отклонено</span>;
+  if (version.decision === "rejected") return <span className="text-ink-soft text-xs">отклонено</span>;
   return null;
 }

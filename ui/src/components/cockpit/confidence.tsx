@@ -1,10 +1,13 @@
 /**
- * Уверенность — гражданин первого класса (proposal §4.1): доля 0..1 с полосой.
- * Ниже порога значение приглушено и жёлтое — низкую уверенность объясняют
- * человеком, а не цитируют (урок PoC: рубато-темп, одиночный бас).
+ * Уверенность (proposal §4.1) — мини-шкала из 10 сегментов и mono-%
+ * (дизайн-язык §3). Ниже порога зажжённые сегменты блёклы, рядом — янтарная
+ * метка: низкую уверенность объясняют человеку, а не цитируют (урок PoC:
+ * рубато-темп, одиночный бас).
  */
 import { LOW_CONFIDENCE } from "@/lib/xray";
 import { pct } from "@/lib/format";
+import { Led } from "@/components/hw/led";
+import { SegmentRow } from "@/components/hw/segments";
 import { cn } from "@/lib/utils";
 
 export function Confidence({
@@ -18,19 +21,24 @@ export function Confidence({
   title?: string;
 }) {
   const low = value < LOW_CONFIDENCE;
+  const share = pct(value);
+  const caption = `${title ?? `уверенность ${share}`}${low ? " — низкая, проверь вручную" : ""}`;
   return (
     <span
+      aria-label={caption}
       className={cn(
         "inline-flex items-center gap-1.5 font-mono text-[11px]",
-        low ? "text-warning" : "text-muted-foreground",
+        low ? "text-warn" : "text-ink-soft",
         className,
       )}
-      title={`${title ?? `уверенность ${pct(value)}`}${low ? " — низкая, проверь вручную" : ""}`}
+      data-low={low || undefined}
+      data-slot="confidence"
+      role="img"
+      title={caption}
     >
-      <span aria-hidden className="bg-foreground/15 h-1 w-12 overflow-hidden rounded-sm">
-        <span className="bg-current block h-full rounded-sm" style={{ width: pct(Math.min(1, Math.max(0, value))) }} />
-      </span>
-      {pct(value)}
+      <SegmentRow className="h-1.5 w-[58px]" color={low ? "bg-ink-faint" : "bg-ink"} count={10} value={value} />
+      {low ? <Led size={6} tone="warn" /> : null}
+      {share}
     </span>
   );
 }

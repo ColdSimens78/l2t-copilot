@@ -42,6 +42,8 @@ export function Led({
         breathe && "animate-hw-breathe motion-reduce:animate-none",
         className,
       )}
+      data-slot="led"
+      data-tone={tone}
       role={label ? "img" : undefined}
       style={{ height: size, width: size }}
     >

@@ -146,6 +146,12 @@
   --part-chords: #4A7043;
   --part-drums: #8C4A3C;
   --track-foreign: #55524B;
+  /* призрачный слой: канал @ 45% (α 73 в hex) — заливка клипов и нот */
+  --part-bass-ghost: #33567D73;
+  --part-chords-ghost: #4A704373;
+  --part-drums-ghost: #8C4A3C73;
+  /* чужая дорожка @ 25% (α 40) — заливка клипов вне кокпита */
+  --track-foreign-ghost: #55524B40;
 
   /* рельеф (§2.3): почти нет теней — только ход клавиши и жёлоб дисплея */
   --key-rest: 0 1px 0 rgba(26, 26, 24, 0.35);
@@ -224,6 +230,10 @@
   --part-chords: #7DA06F;
   --part-drums: #B87868;
   --track-foreign: #96918A;
+  --part-bass-ghost: #6B8FB873;
+  --part-chords-ghost: #7DA06F73;
+  --part-drums-ghost: #B8786873;
+  --track-foreign-ghost: #96918A40;
 
   --key-rest: 0 1px 0 rgba(0, 0, 0, 0.5);
   --key-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.6);
@@ -393,6 +403,14 @@
   animation: var(--animate-hw-seg-on);
 }
 
+/* живое ожидание без известной доли (чтение файла): каскад, затем дыхание —
+   две анимации на разных свойствах, transform и opacity */
+.hw-seg-live {
+  animation:
+    var(--animate-hw-seg-on),
+    hw-breathe 3s ease-in-out infinite;
+}
+
 /* Спекуляр — «свет поймал поверхность» (§8.3): один слой radial-gradient на
    панель, под содержимым (изолированный контекст, z-index: -1) — клавиши и
    чипы с непрозрачным лицом его перекрывают, у управлений спекуляра нет.
@@ -412,7 +430,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hw-seg-on {
+  .hw-seg-on,
+  .hw-seg-live {
     animation: none;
     transform: none;
   }

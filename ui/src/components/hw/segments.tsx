@@ -10,6 +10,7 @@ export function SegmentRow({
   value,
   count = 12,
   hot = false,
+  live = false,
   color = "bg-ink",
   label,
   className,
@@ -19,6 +20,8 @@ export function SegmentRow({
   count?: number;
   /** Последний зажжённый сегмент — перегруз: оранжевый. */
   hot?: boolean;
+  /** Живое ожидание без известной доли (чтение файла): зажжённые сегменты дышат. */
+  live?: boolean;
   /** Цвет заполнения: графит или палитра канала. */
   color?: string;
   /** Текст метра для скринридера («уверенность 78%»); без него ряд скрыт. */
@@ -31,6 +34,7 @@ export function SegmentRow({
     <div
       aria-hidden={label ? undefined : true}
       aria-label={label}
+      data-slot="meter"
       className={cn("flex items-stretch gap-0.5", className)}
       role={label ? "img" : undefined}
     >
@@ -42,7 +46,9 @@ export function SegmentRow({
             aria-hidden
             className={cn(
               "flex-1 rounded-[1px]",
-              on ? cn("hw-seg-on", overload ? "bg-signal" : color) : "border border-ink-faint bg-sunken",
+              on
+                ? cn("hw-seg-on", overload ? "bg-signal" : color, live && "hw-seg-live")
+                : "border border-ink-faint bg-sunken",
             )}
             key={at}
             style={on ? ({ animationDelay: `${at * 14}ms` } as CSSProperties) : undefined}

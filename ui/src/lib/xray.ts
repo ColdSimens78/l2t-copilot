@@ -142,6 +142,21 @@ export function deltaLevel(db: number | null): number {
   return Math.max(-1, Math.min(1, db / DELTA_RANGE_DB));
 }
 
+// ─── Сегментные метры (дизайн-язык §3): позиция значения на шкале, 0..1 ─────
+// Метр — носитель того же числа, что стоит рядом: шкала только показывает,
+// где значение живёт. Пределы шкал — рабочие диапазоны инструмента.
+
+/** Шкала метра темпа, BPM. */
+export const TEMPO_METER = { low: 60, high: 180 };
+/** Шкала метра громкости, LUFS. */
+export const LOUDNESS_METER = { low: -40, high: 0 };
+/** Перегруз на метре громкости: пик 0 dBTP и выше — клиппинг. */
+export const PEAK_OVERLOAD_DBTP = 0;
+
+export function meterLevel(value: number, low: number, high: number): number {
+  return Math.min(1, Math.max(0, (value - low) / (high - low)));
+}
+
 // ─── Loop X-Ray: гипотезы и сессия ─────────────────────────────────────────
 
 /** Допуск хэт-локов — как у tempo_match ядра (×2 / ½). */

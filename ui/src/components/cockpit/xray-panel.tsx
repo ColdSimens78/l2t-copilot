@@ -1,7 +1,12 @@
 /**
  * S2 · Loop X-Ray (спека §2 S2) — «событие доверия»: что за луп. Строки
  * TEMPO / KEY / LOUDNESS / СПЕКТР / РИТМ — проекция XRayReport; уверенность
- * ниже порога — приглушена и жёлтая (низкую объясняют, а не цитируют).
+ * ниже порога — блёклая шкала и янтарная метка (низкую объясняют, а не
+ * цитируют).
+ *
+ * Сегментные метры (дизайн-язык §3): каждая метрика — гравировка caps, mono-
+ * значение и ряд из 12 сегментов; уверенность — мини-шкала 10 сегментов;
+ * развилка темпа — тумблер с рычагом. Метр — носитель числа, что стоит рядом.
  *
  * Необязательные поля отчёта рисуют контролы, только когда пришли: bpm_alt —
  * выбор гипотезы темпа, key_relative — бейдж параллельной тональности.
@@ -17,14 +22,24 @@ import { describeContext, stripKeyMarker } from "@/lib/parts";
 import { VOLATILE, basenameOf } from "@/lib/launch";
 import {
   LOW_CONFIDENCE,
+  LOUDNESS_METER,
+  PEAK_OVERLOAD_DBTP,
+  TEMPO_METER,
   adoptState,
   bandBars,
+  meterLevel,
   platformGap,
   tempoAltHint,
 } from "@/lib/xray";
 import { fmt, pct, signed } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Caps } from "@/components/hw/caps";
+import { Led } from "@/components/hw/led";
+import { Empty } from "@/components/hw/empty";
+import { Notice } from "@/components/hw/notice";
+import { Seam } from "@/components/hw/seam";
+import { SegmentRow } from "@/components/hw/segments";
 import { BandBars } from "@/components/cockpit/band-bars";
 import { Confidence } from "@/components/cockpit/confidence";
 import { Segmented } from "@/components/cockpit/segmented";
@@ -40,19 +55,17 @@ const SPOTIFY_LABEL = "Spotify −14";
 function Row({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="py-1.5">
-      <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">{title}</h3>
+      <Caps>{title}</Caps>
       {children}
     </section>
   );
 }
 
 function Value({ children, low = false }: { children: ReactNode; low?: boolean }) {
-  return (
-    <span className={cn("font-mono text-xl leading-tight", low && "text-warning/85")}>{children}</span>
-  );
+  return <span className={cn("font-mono text-xl leading-tight", low && "text-warn")}>{children}</span>;
 }
 
-const unit = "text-muted-foreground text-xs";
+const unit = "text-ink-soft text-xs";
 
 const XRAY_ROWS = ["Темп", "Тональность", "Громкость", "Спектр", "Ритм"];
 
@@ -78,10 +91,10 @@ export function XRayPanel() {
   // правило 1 шины: файл вне песочницы — C5, копия в workspace
   const outsideWorkspace = /вне workspace/.test(xrayError ?? "");
   const errorStrip = xrayError ? (
-    <div className="border-destructive/40 mb-2 rounded-lg border p-2 text-xs" role="alert">
-      {!xray ? <p className="text-card-foreground mb-0.5 font-medium">Анализ не удался</p> : null}
-      <p className="text-destructive break-words">{xrayError}</p>
-      <div className="mt-1.5 flex flex-wrap gap-1.5">
+    <Notice className="mb-2 text-xs" role="alert" tone="error">
+      {!xray ? <p className="text-ink mb-0.5 font-medium">Анализ не удался</p> : null}
+      <p className="text-error break-words">{xrayError}</p>
+      <div className="flex flex-wrap gap-1.5">
         <Button
           onClick={() => void retryAnalyze(outsideWorkspace || undefined)}
           size="xs"
@@ -93,7 +106,7 @@ export function XRayPanel() {
           убрать
         </Button>
       </div>
-    </div>
+    </Notice>
   ) : null;
 
   if (analyzing && !xray) return <PanelSkeleton label="Слушаю луп" rows={XRAY_ROWS} />;
@@ -106,17 +119,15 @@ export function XRayPanel() {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-          <p className="text-card-foreground text-sm">
-            {reference ? "X-Ray этого запуска ещё нет" : "Лупа ещё нет"}
-          </p>
-          <p className="text-muted-foreground text-xs leading-snug">
+          <Empty>{reference ? "X-Ray этого запуска ещё нет" : "Лупа ещё нет"}</Empty>
+          <p className="text-ink-soft text-xs leading-snug">
             {reference
               ? "Отчёт не переживает перезапуск окна: эталон помнит только путь к лупу."
               : "Перетащи WAV/FLAC в центр окна — здесь появится разбор: темп, тональность, громкость и спектр."}
           </p>
           <ReferenceLine lost={launch === "resumed" ? VOLATILE.referenceLost : null} />
           {xrayError ? (
-            <p className="text-muted-foreground text-xs leading-snug">
+            <p className="text-ink-soft text-xs leading-snug">
               Прошлая попытка не удалась — ошибка и кнопки в центре окна.
             </p>
           ) : null}
@@ -133,6 +144,8 @@ export function XRayPanel() {
   const applied = state === "applied";
   const bars = bandBars(xray.bands);
   const altHint = xray.bpm_alt !== null ? tempoAltHint(xray.bpm, xray.bpm_alt) : null;
+  // пик на нуле и выше — перегруз: последний сегмент метра громкости оранжевый
+  const clipping = xray.true_peak >= PEAK_OVERLOAD_DBTP;
   const sessionTempo = busState?.tempo ?? null;
   const sessionLine =
     busState?.key_marker != null
@@ -147,19 +160,20 @@ export function XRayPanel() {
   let note: ReactNode = null;
   if (applied) {
     note = (
-      <p className="text-success text-[11px] leading-snug">
-        ✓ В сессии: {fmt(sessionTempo ?? chosenBpm, 1)} BPM · {xray.key}
+      <p className="text-ok flex items-center gap-1.5 text-[11px] leading-snug">
+        <Led size={6} tone="ok" />
+        В сессии: {fmt(sessionTempo ?? chosenBpm, 1)} BPM · {xray.key}
       </p>
     );
   } else if (state === "different") {
     note = (
-      <p className="text-warning text-[11px] leading-snug">
+      <p className="text-warn text-[11px] leading-snug">
         В сессии другие настройки ({sessionLine}) — без применения партии лягут по ним.
       </p>
     );
   } else if (sessionTempo !== null && Math.abs(sessionTempo - chosenBpm) >= 0.05) {
     note = (
-      <p className="text-muted-foreground text-[11px] leading-snug">
+      <p className="text-ink-soft text-[11px] leading-snug">
         Сессия на {fmt(sessionTempo, 1)} BPM: примени настройки лупа, иначе партии
         посчитаются по её темпу.
       </p>
@@ -170,7 +184,7 @@ export function XRayPanel() {
     note = (
       <>
         {note}
-        <p className="text-warning text-[11px] leading-snug">
+        <p className="text-warn text-[11px] leading-snug">
           Темп определён на {pct(xray.bpm_confidence)} — сверь на слух
         </p>
       </>
@@ -191,12 +205,15 @@ export function XRayPanel() {
       <div className="min-h-0 flex-1 overflow-y-auto pr-1.5">
         {errorStrip}
         <p
-          className="text-muted-foreground truncate font-mono text-[11px]"
+          className="text-ink-soft flex items-center gap-1.5 truncate font-mono text-[11px]"
           title={loopFile?.path ?? undefined}
         >
           {loopFile?.name ?? "луп"}
           {analyzing ? (
-            <span className="animate-pulse motion-reduce:animate-none"> · слушаю луп…</span>
+            <span className="text-ink-soft flex items-center gap-1.5">
+              <Led breathe size={6} tone="signal" />
+              слушаю луп…
+            </span>
           ) : null}
         </p>
 
@@ -207,9 +224,14 @@ export function XRayPanel() {
             </Value>
             <Confidence value={xray.bpm_confidence} title="уверенность темпа" />
           </div>
+          <SegmentRow
+            className="mt-1.5 h-1.5"
+            label={`темп на шкале: ${fmt(chosenBpm, 1)} из ${fmt(TEMPO_METER.low, 0)}–${fmt(TEMPO_METER.high, 0)}`}
+            value={meterLevel(chosenBpm, TEMPO_METER.low, TEMPO_METER.high)}
+          />
           {xray.bpm_alt !== null ? (
             <Segmented
-              className="mt-1"
+              className="mt-1.5"
               label="Гипотеза темпа"
               onChange={(bpm) => selectBpm(bpm === xray.bpm ? null : bpm)}
               options={[
@@ -219,7 +241,7 @@ export function XRayPanel() {
                   label: altHint ? (
                     <span className="flex flex-col leading-tight">
                       <span>{fmt(xray.bpm_alt, 1)}</span>
-                      <span className="text-muted-foreground text-[10px]">{altHint}</span>
+                      <span className="text-ink-soft text-[10px]">{altHint}</span>
                     </span>
                   ) : (
                     fmt(xray.bpm_alt, 1)
@@ -243,11 +265,11 @@ export function XRayPanel() {
               title="Параллельная тональность: те же ноты, другой центр — Self-Check засчитывает обе"
               variant="outline"
             >
-              ≡ {xray.key_relative} <span className="text-muted-foreground">(отн.)</span>
+              ≡ {xray.key_relative} <span className="text-ink-soft">(отн.)</span>
             </Badge>
           ) : null}
           {lowKey ? (
-            <p className="text-warning mt-1 text-[11px] leading-snug">
+            <p className="text-warn mt-1 text-[11px] leading-snug">
               Тональность определена на {pct(xray.key_confidence)} — проверь на слух.
             </p>
           ) : null}
@@ -258,15 +280,19 @@ export function XRayPanel() {
             <Value>
               {fmt(xray.lufs, 1)} <span className={unit}>LUFS</span>
             </Value>
-            <span className="text-muted-foreground font-mono text-xs">
+            <span className="text-ink-soft flex items-center gap-1.5 font-mono text-xs">
+              {clipping ? <Led label="перегруз: пик на 0 dBTP" size={6} tone="error" /> : null}
               пик {fmt(xray.true_peak, 1)} dBTP
             </span>
           </div>
-          <p className="text-muted-foreground mt-1 text-xs">
-            до {SPOTIFY_LABEL}:{" "}
-            <span className="text-card-foreground font-mono">
-              {signed(platformGap(xray.lufs, "spotify"))} dB
-            </span>
+          <SegmentRow
+            className="mt-1.5 h-1.5"
+            hot={clipping}
+            label={`громкость на шкале: ${fmt(xray.lufs, 1)} LUFS из ${fmt(LOUDNESS_METER.low, 0)}…${fmt(LOUDNESS_METER.high, 0)}`}
+            value={meterLevel(xray.lufs, LOUDNESS_METER.low, LOUDNESS_METER.high)}
+          />
+          <p className="text-ink-soft mt-1 text-xs">
+            до {SPOTIFY_LABEL}: <span className="text-ink font-mono">{signed(platformGap(xray.lufs, "spotify"))} dB</span>
           </p>
         </Row>
 
@@ -283,29 +309,22 @@ export function XRayPanel() {
                 <Value>
                   {fmt(xray.onset_density, 2)} <span className={unit}>событий/с</span>
                 </Value>
-                <span className="text-muted-foreground text-[11px]">плотность</span>
+                <span className="text-ink-soft text-[11px]">плотность</span>
               </div>
-              <div
-                aria-hidden
-                className="bg-foreground/15 mt-1 h-1 overflow-hidden rounded-sm"
-              >
-                <div
-                  className="bg-foreground/60 h-full rounded-sm"
-                  style={{
-                    width: pct(Math.min(1, xray.onset_density / DENSITY_FULL)),
-                  }}
-                />
-              </div>
+              <SegmentRow
+                className="mt-1.5 h-1.5"
+                label={`плотность ритма: ${fmt(xray.onset_density, 2)} событий в секунду, полная шкала ${DENSITY_FULL}`}
+                value={Math.min(1, xray.onset_density / DENSITY_FULL)}
+              />
             </>
           ) : (
-            <p className="text-muted-foreground mt-1 text-xs">
-              Плотность событий не измерена
-            </p>
+            <p className="text-ink-soft mt-1 text-xs">Плотность событий не измерена</p>
           )}
         </Row>
       </div>
 
-      <div className="border-border mt-2 flex shrink-0 flex-col gap-2 border-t pt-2">
+      <Seam className="mt-2" />
+      <div className="flex shrink-0 flex-col gap-2 pt-2">
         {note ? <div className="flex flex-col gap-0.5">{note}</div> : null}
         {/* подсказка на обёртке: у выключенной кнопки она тоже видна */}
         <span className="inline-flex" title={adoptTitle}>
@@ -313,6 +332,7 @@ export function XRayPanel() {
             disabled={applied || !engineUp || adopting}
             onClick={() => void adoptLoop(chosenBpm, xray.key)}
             size="sm"
+            variant="signal"
           >
             <Check />
             {applied ? "Применено к сессии" : adopting ? "Применяю…" : "Применить к сессии"}

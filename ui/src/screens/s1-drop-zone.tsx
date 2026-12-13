@@ -3,6 +3,10 @@
  * Drop абсолютного пути → analyze_loop {path}; файл вне workspace → C5
  * copy_into_workspace (флаг включён контрактом v0.2).
  *
+ * Приёмный лоток (дизайн-язык §3): гравированное гнездо «LOOP IN», внутри —
+ * лицо модуля; анализ — сегментная строка «чтение»: ряд дышит, доли у чтения
+ * нет и выдумывать её нечего.
+ *
  * [Выбрать файл]: диалог ОС — с плагином dialog (пока не подключён);
  * в браузере кнопка подставляет демо-путь мока, в окне её нет — там файл
  * несут из менеджера перетаскиванием (lib/use-file-drop.ts).
@@ -14,7 +18,10 @@ import { adapterMode } from "@/ipc/api";
 import { freshProjectText } from "@/lib/launch";
 import { useCockpit } from "@/store/cockpit";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Empty } from "@/components/hw/empty";
+import { Notice } from "@/components/hw/notice";
+import { SegmentRow } from "@/components/hw/segments";
+import { Tray } from "@/components/hw/tray";
 import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-drop";
 
 const DEMO_LOOP = "~/music-workspace/loop_am90.wav";
@@ -43,23 +50,24 @@ export function DropZone() {
 
   return (
     <div className="flex flex-1 items-center justify-center p-6">
-      <div
+      <Tray
         {...html5}
-        aria-label="Зона перетаскивания лупа"
-        className={cn(
-          "rounded border-2 border-dashed p-10 text-center transition-colors",
-          dragOver ? "border-primary bg-primary/10" : "border-border",
-          analyzing && "animate-pulse",
-        )}
+        active={dragOver}
+        className="w-full max-w-xl"
+        label="loop in"
+        name="Зона перетаскивания лупа"
         ref={zoneRef}
       >
         {analyzing ? (
-          <p className="text-card-foreground text-lg">Слушаю луп…</p>
+          <div aria-label="Слушаю луп" className="flex flex-col items-center gap-3" role="status">
+            <Empty caps={null}>Слушаю луп…</Empty>
+            <SegmentRow className="h-2 w-44" live value={1} />
+          </div>
         ) : xrayError ? (
           <div className="flex flex-col gap-3">
-            <p className="text-destructive mx-auto max-w-md text-sm" role="alert">
-              {xrayError}
-            </p>
+            <Notice role="alert" tone="error">
+              <p className="text-error break-words text-left">{xrayError}</p>
+            </Notice>
             <div className="flex flex-wrap justify-center gap-2">
               {outsideWorkspace ? (
                 <Button onClick={() => void retryAnalyze(true)} size="sm">
@@ -76,19 +84,19 @@ export function DropZone() {
             </div>
           </div>
         ) : (
-          <div className="flex flex-col gap-3">
-            <FileAudio aria-hidden className="text-muted-foreground mx-auto -mb-2 size-8" strokeWidth={1.5} />
-            <p className="text-card-foreground text-lg">Перетащи WAV/FLAC сюда</p>
-            <p className="text-muted-foreground text-xs">
+          <div className="flex flex-col items-center gap-2">
+            <FileAudio aria-hidden className="text-ink-soft mb-1 size-8" strokeWidth={1.5} />
+            <Empty caps={null}>Перетащи WAV/FLAC сюда</Empty>
+            <p className="text-ink-soft text-xs">
               Loop X-Ray расскажет: темп, тональность, чего лупу не хватает.
             </p>
             {fresh ? (
-              <p className="text-muted-foreground/80 text-[11px]" data-launch="fresh">
+              <p className="text-ink-soft text-[11px]" data-launch="fresh">
                 {fresh}
               </p>
             ) : null}
             {adapterMode === "mock" ? (
-              <div className="flex flex-wrap justify-center gap-2">
+              <div className="mt-1 flex flex-wrap justify-center gap-2">
                 <Button onClick={() => void analyzeLoop(DEMO_LOOP)} size="sm">
                   Выбрать файл
                 </Button>
@@ -97,13 +105,13 @@ export function DropZone() {
                 </Button>
               </div>
             ) : (
-              <p className="text-muted-foreground/70 text-[11px]">
+              <p className="text-ink-soft text-[11px]">
                 файл — из менеджера файлов; диалог выбора появится с плагином dialog
               </p>
             )}
           </div>
         )}
-      </div>
+      </Tray>
     </div>
   );
 }

@@ -31,17 +31,17 @@ export function ReferenceLine({
     <p
       aria-label="Эталон"
       className={cn(
-        "text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug",
+        "text-ink-soft flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-snug",
         className,
       )}
     >
       {name ? (
         <>
           <span data-reference={name}>
-            эталон: <span className="text-card-foreground font-mono break-all">{name}</span>
+            эталон: <span className="text-ink font-mono break-all">{name}</span>
           </span>
           <button
-            className="text-primary shrink-0 underline disabled:opacity-60"
+            className="text-ink shrink-0 underline decoration-ink-faint underline-offset-2 hover:decoration-ink disabled:opacity-60"
             disabled={analyzing}
             onClick={() => void reanalyzeReference()}
             title={REANALYZE_TITLE}

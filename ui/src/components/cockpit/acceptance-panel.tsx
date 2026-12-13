@@ -5,26 +5,37 @@
  * = принятые/решённые — смешивать знаменатели нельзя):
  * - сводка манифеста — get_acceptance_stats (C7): факты ядра, без фраз
  *   «оставляешь X из total», которые врут при нерешённых записях;
- * - решения этой сессии — история каналов в store: лента точек ✓/✕/pending
- *   с params-диффом (спека §2), с пометкой, что манифест шире.
- * Нет loading-состояния (принцип §0.3); лента версий из manifest и режимы
+ * - решения этой сессии — история каналов в store: лента решений с
+ *   params-диффом (спека §2), с пометкой, что манифест шире.
+ * Нет loading-состояния (принцип §0.3); ленты версий из manifest и режимы
  * появятся с обогащением C7 — сейчас панель их не рисует (принцип §0.4).
  * Приватность — суть фичи и часть интерфейса (§0.1).
+ *
+ * Счётная панель (дизайн-язык §3): числа — mono, rate-полоса — сегментный
+ * ряд, ленты версий — ряд мини-LED (принято — зелёная, отклонено — красная,
+ * не решено — серая) с mono-версией в подсказке; строка приватности —
+ * гравировка «LOCAL · NO CLOUD».
  */
-import { useEffect, type ReactNode } from "react";
+import { useEffect } from "react";
 import { Copy, Lock } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import type { ChannelVersion } from "@/store/channels";
 import { PARTS, PART_ORDER, versionDiff } from "@/lib/parts";
 import { hasDrumFill, rhythmicPositions, voiceMotion } from "@/lib/proxies";
 import { plural, pluralWord } from "@/lib/format";
-
 import type { Note, PartId } from "@/types/contract";
 import { Button } from "@/components/ui/button";
+import { Caps } from "@/components/hw/caps";
+import { Empty } from "@/components/hw/empty";
+import { Led } from "@/components/hw/led";
+import { SegmentRow } from "@/components/hw/segments";
 import { cn } from "@/lib/utils";
 
 /** Порог честности малых выборок (спека §0.2). */
 const SMALL_SAMPLE = 10;
+
+/** Модуль счётной панели: лицо на корпусе, граница — шов. */
+const PLATE = "bg-raised rounded border border-ink p-3";
 
 export function AcceptancePanel() {
   const {
@@ -43,10 +54,10 @@ export function AcceptancePanel() {
 
   if (acceptanceError) {
     return (
-      <div className="border-destructive/40 rounded-lg border p-2 text-xs" role="alert">
-        <p className="text-card-foreground mb-0.5 font-medium">Статистика недоступна</p>
-        <p className="text-destructive break-words">{acceptanceError}</p>
-        <p className="text-muted-foreground mt-1 text-[11px]">Остальные панели работают.</p>
+      <div className="border-error/60 text-error bg-raised rounded border p-3 text-xs" role="alert">
+        <p className="mb-0.5 font-medium">Статистика недоступна</p>
+        <p className="break-words">{acceptanceError}</p>
+        <p className="text-ink-soft mt-1 text-[11px]">Остальные панели работают.</p>
         <Button className="mt-1.5" onClick={() => void refreshAcceptanceStats()} size="xs" variant="outline">
           Повторить
         </Button>
@@ -55,18 +66,20 @@ export function AcceptancePanel() {
   }
   if (!acceptanceStats) {
     // данных ещё не запрашивали — один кадр до ответа ядра, без спиннера (§0.3)
-    return <Empty />;
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-center">
+        <Empty hint="manifest.json в папке проекта">Считаю решения…</Empty>
+      </div>
+    );
   }
-  // R4: файл манифеста есть, но не читается — это error-состояние (спека §3),
+  // файл манифеста есть, но не читается — это error-состояние (спека §3),
   // не empty: «битая история» и «истории нет» — разные вещи для пользователя
   if (acceptanceStats.manifest_ok === false) {
     return (
-      <div className="border-destructive/40 rounded-lg border p-2 text-xs" role="alert">
-        <p className="text-card-foreground mb-0.5 font-medium">
-          Статистика недоступна: manifest.json повреждён
-        </p>
-        <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
-          Файл: <span className="font-mono">staging/manifest.json</span> в папке проекта.
+      <div className="border-error/60 text-error bg-raised rounded border p-3 text-xs" role="alert">
+        <p className="text-ink mb-0.5 font-medium">Статистика недоступна: manifest.json повреждён</p>
+        <p className="text-ink-soft mt-1 text-[11px] leading-snug">
+          Файл: <span className="text-ink font-mono">staging/manifest.json</span> в папке проекта.
           Проверь его или удали staging/ — статистика начнётся заново. Остальные панели
           работают.
         </p>
@@ -93,6 +106,7 @@ export function AcceptancePanel() {
     (sum, row) => sum + row.versions.filter((v) => v.decision === "accepted").length,
     0,
   );
+  const localRate = localDecided > 0 ? Math.round((localAccepted / localDecided) * 100) : 0;
   const copySummary = () => {
     const payload = JSON.stringify(
       {
@@ -106,7 +120,7 @@ export function AcceptancePanel() {
     navigator.clipboard
       .writeText(payload)
       .then(
-        () => pushToast({ tone: "ok", text: "✓ Сводка скопирована в буфер — значения, без params" }),
+        () => pushToast({ tone: "ok", text: "Сводка скопирована в буфер — значения, без params" }),
         () => pushToast({ text: "Буфер обмена недоступен — скопируй вручную из инспектора" }),
       );
   };
@@ -116,60 +130,53 @@ export function AcceptancePanel() {
       {/* общая фраза спеки §2 — по решениям этой сессии (знаменатель честный:
           решённые; манифест ниже — факты ядра, total включает нерешённые) */}
       {localDecided > 0 ? (
-        <section aria-label="Acceptance Rate" className="rounded-xl border p-2">
-          <p className="text-card-foreground text-sm leading-snug">
+        <section aria-label="Acceptance Rate" className={PLATE}>
+          <p className="text-ink text-sm leading-snug">
             Ты оставляешь{" "}
-            <span className="text-success font-semibold">
+            <span className="text-ok font-semibold">
               {localAccepted} из {localDecided}
             </span>{" "}
             {pluralWord(localDecided, "предложение", "предложения", "предложений")} ИИ
-            <span className="text-muted-foreground text-[11px]"> (эта сессия)</span>
+            <span className="text-ink-soft text-[11px]"> (эта сессия)</span>
           </p>
-          <div
-            aria-hidden
-            className="bg-foreground/15 mt-1.5 h-2 overflow-hidden rounded-sm"
-            role="img"
-            aria-label={`Доля принятых: ${Math.round((localAccepted / localDecided) * 100)}%`}
-          >
-            <div
-              className="bg-success h-full rounded-sm"
-              style={{ width: `${Math.round((localAccepted / localDecided) * 100)}%` }}
-            />
-          </div>
+          <SegmentRow
+            className="mt-2 h-2"
+            color={localAccepted / localDecided >= 0.5 ? "bg-ok" : "bg-warn"}
+            label={`Доля принятых: ${localRate}%`}
+            value={localAccepted / localDecided}
+          />
           <p
             className={cn(
-              "mt-1 font-mono text-xs",
-              localAccepted / localDecided >= 0.5 ? "text-success" : "text-warning",
+              "text-ink mt-1.5 font-mono text-[13px] leading-4",
+              localAccepted / localDecided >= 0.5 ? "text-ok" : "text-warn",
             )}
           >
-            {Math.round((localAccepted / localDecided) * 100)}%
+            {localRate}%
           </p>
           {localDecided < SMALL_SAMPLE ? (
-            <p className="text-muted-foreground mt-1 text-[11px] leading-snug">
+            <p className="text-ink-soft mt-1 text-[11px] leading-snug">
               Метрика осмысленна от ~{SMALL_SAMPLE} решений — пока это просто история решений.
             </p>
           ) : null}
         </section>
       ) : null}
 
-      {/* сводка манифеста — факты ядра (аудит R3: total включает нерешённые) */}
-      <section aria-label="Сводка манифеста" className="rounded-xl border p-2">
-        <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
-          Манифест проекта
-        </h3>
+      {/* сводка манифеста — факты ядра (аудит: total включает нерешённые) */}
+      <section aria-label="Сводка манифеста" className={PLATE}>
+        <Caps>Манифест проекта</Caps>
         {total === 0 ? (
-          <p className="text-muted-foreground mt-1 text-xs leading-snug">
-            Записей нет — решения появятся после первых ✓/✕ в Channel Rack.
+          <p className="text-ink-soft mt-1 text-xs leading-snug">
+            Записей нет — решения появятся после первых решений в Channel Rack.
           </p>
         ) : (
-          <p className="text-card-foreground mt-1 text-sm leading-snug">
+          <p className="text-ink mt-1 text-sm leading-snug">
             Принято{" "}
-            <span className="text-success font-semibold">
+            <span className="text-ok font-semibold">
               {accepted} из {plural(total, "записи", "записей", "записей")}
             </span>{" "}
             манифеста
             {rate !== null ? (
-              <span className="text-muted-foreground font-mono text-[11px]">
+              <span className="text-ink-soft font-mono text-[11px]">
                 {" "}
                 · {Math.round(rate * 100)}% решённых
               </span>
@@ -179,12 +186,10 @@ export function AcceptancePanel() {
       </section>
 
       {/* решения этой сессии — история каналов (решение по аудиту: C7 версий не несёт) */}
-      <section aria-label="Решения этой сессии" className="rounded-xl border p-2">
-        <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
-          По каналам · эта сессия
-        </h3>
+      <section aria-label="Решения этой сессии" className={PLATE}>
+        <Caps>По каналам · эта сессия</Caps>
         {local.length === 0 ? (
-          <p className="text-muted-foreground mt-1 text-xs leading-snug">
+          <p className="text-ink-soft mt-1 text-xs leading-snug">
             В этой сессии версии ещё не решались — работай в Channel Rack, ленты заполнятся
             здесь.
           </p>
@@ -195,7 +200,7 @@ export function AcceptancePanel() {
             ))}
           </ul>
         )}
-        <p className="text-muted-foreground mt-1.5 text-[10px] leading-snug">
+        <p className="text-ink-soft mt-1.5 text-[10px] leading-snug">
           история этой сессии; манифест шире — решения прошлых запусков видны только цифрой
           выше
         </p>
@@ -203,12 +208,12 @@ export function AcceptancePanel() {
 
       {/* режимы (спека §2): v0 каждое решение инициирует UI — только ручной */}
       {localDecided > 0 ? (
-        <section aria-label="Режимы" className="rounded-xl border p-2 text-xs">
-          <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">Режимы</h3>
-          <p className="text-card-foreground mt-1 font-mono">
-            ручной: <span className="text-success">{localDecided}</span>
+        <section aria-label="Режимы" className={cn(PLATE, "text-xs")}>
+          <Caps>Режимы</Caps>
+          <p className="text-ink mt-1 font-mono">
+            ручной: <span className="text-ok">{localDecided}</span>
           </p>
-          <p className="text-muted-foreground mt-0.5 text-[11px] leading-snug" title="внешние решения ядра не видит и атрибутировать не может — не притворяемся (спека §4)">
+          <p className="text-ink-soft mt-0.5 text-[11px] leading-snug" title="внешние решения ядра не видит и атрибутировать не может — не притворяемся (спека §4)">
             решения в кокпите всегда ручные; режимы agent/autopilot появятся, когда команды
             пойдут через ядро
           </p>
@@ -217,20 +222,14 @@ export function AcceptancePanel() {
 
       {/* факты генерации (прокси PRD §4) — по последней версии канала этой сессии */}
       {local.length > 0 ? (
-        <section aria-label="Факты генерации" className="rounded-xl border p-2 text-xs">
-          <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
-            Факты генерации · последняя версия
-          </h3>
+        <section aria-label="Факты генерации" className={cn(PLATE, "text-xs")}>
+          <Caps>Факты генерации · последняя версия</Caps>
           <ul className="mt-1 flex flex-col gap-1">
             {local.map(({ part, versions }) => {
               const fact = generationFact(part, versions.at(-1)!.suggestion);
               return fact ? (
-                <li className="text-card-foreground flex items-center gap-2" key={part}>
-                  <span
-                    aria-hidden
-                    className="size-2 shrink-0 rounded-full"
-                    style={{ background: PARTS[part].color }}
-                  />
+                <li className="text-ink flex items-center gap-2" key={part}>
+                  <span aria-hidden className={cn("h-3 w-[3px] shrink-0", PARTS[part].stripe)} />
                   <span className="truncate" title={`${PARTS[part].label}: ${fact}`}>
                     {fact}
                   </span>
@@ -238,7 +237,7 @@ export function AcceptancePanel() {
               ) : null;
             })}
           </ul>
-          <p className="text-muted-foreground mt-1 text-[10px] leading-snug">
+          <p className="text-ink-soft mt-1 text-[10px] leading-snug">
             посчитано по нотам последней версии канала; полный манифест — с обогащением C7 у
             ядра
           </p>
@@ -275,18 +274,14 @@ function generationFact(
     : "ровная сетка без филла (basic)";
 }
 
-/** Лента версий канала (спека §2): точка на версию, последняя выделена. */
+/** Лента версий канала (спека §2): мини-LED на версию, последняя — в рамке. */
 function PartRibbon({ part, versions }: { part: PartId; versions: ChannelVersion[] }) {
   const accepted = versions.filter((v) => v.decision === "accepted").length;
   const decided = versions.filter((v) => v.decision !== undefined).length;
   return (
-    <li className="flex items-center gap-2 text-xs">
-      <span
-        aria-hidden
-        className="size-2 shrink-0 rounded-full"
-        style={{ background: PARTS[part].color }}
-      />
-      <span className="text-card-foreground shrink-0">{PARTS[part].label}</span>
+    <li className="text-ink flex items-center gap-2 text-xs">
+      <span aria-hidden className={cn("h-3 w-[3px] shrink-0", PARTS[part].stripe)} />
+      <span className="shrink-0">{PARTS[part].label}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1">
         {versions.map((version, index) => {
           const n = version.suggestion.version;
@@ -301,53 +296,39 @@ function PartRibbon({ part, versions }: { part: PartId; versions: ChannelVersion
                 : version.auditioned
                   ? "прослушано, не решено"
                   : "не решено";
+          // не решено и не прослушано — лампы нет: пустое гнездо
+          const lamp =
+            decision === "accepted" ? "ok" : decision === "rejected" ? "error" : version.auditioned ? "off" : null;
           return (
             <span
               aria-label={`v${n}: ${state}${diff ? ` (${diff})` : ""}`}
               className={cn(
-                "flex size-3.5 shrink-0 items-center justify-center rounded-full border text-[8px] leading-none",
-                decision === "accepted"
-                  ? "border-success/60 bg-success/30 text-success"
-                  : decision === "rejected"
-                    ? "border-destructive/50 bg-destructive/20 text-destructive"
-                    : "border-border text-muted-foreground",
-                index === versions.length - 1 && "ring-foreground/40 ring-1 ring-offset-1 ring-offset-card",
+                "flex size-2.5 shrink-0 items-center justify-center rounded-[1px] border",
+                index === versions.length - 1 ? "border-ink" : "border-ink-faint",
               )}
               key={n}
               role="img"
               title={`v${n} — ${state}${diff ? `\n${diff}` : ""}`}
             >
-              {decision === "accepted" ? "✓" : decision === "rejected" ? "✕" : ""}
+              {lamp ? <Led size={6} tone={lamp} /> : null}
             </span>
           );
         })}
       </span>
-      <span className="text-muted-foreground ml-auto shrink-0 font-mono text-[11px]" title="принято / решено в этой сессии">
+      <span className="text-ink-soft ml-auto shrink-0 font-mono text-[11px]" title="принято / решено в этой сессии">
         {accepted}/{decided}
       </span>
     </li>
   );
 }
 
-function Empty({ children }: { children?: ReactNode }) {
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-      {children ?? (
-        <>
-          <p className="text-card-foreground text-sm">Считаю решения…</p>
-          <p className="text-muted-foreground text-xs">manifest.json в папке проекта</p>
-        </>
-      )}
-    </div>
-  );
-}
-
-/** Строка приватности — суть фичи (спека §0.1, тексты §6). */
+/** Строка приватности — суть фичи (спека §0.1, тексты §6): заводская маркировка. */
 function Privacy({ onCopy }: { onCopy?: () => void }) {
   return (
-    <section className="mt-auto shrink-0 rounded-lg border border-dashed p-2 text-[11px]">
+    <section aria-label="Приватность" className="mt-auto shrink-0 rounded border border-dashed border-ink p-3 text-[11px]">
+      <Caps>local · no cloud</Caps>
       <p
-        className="text-muted-foreground flex items-start gap-1 leading-snug"
+        className="text-ink-soft mt-1 flex items-start gap-1 leading-snug"
         title="manifest.json лежит в staging/ workspace. Удалишь файл — статистика начнётся с нуля."
       >
         <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />

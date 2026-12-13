@@ -5,7 +5,12 @@
  * применяется ровно одно действие по кнопке, откат — обратной командой.
  *
  * Состояния: no-engine / empty / analyzing / normal (+no-suggestions) / error.
- * Предложения волатильны: [▲ переанализ] — единственный источник обновления.
+ * Предложения волатильны: [Переанализ] — единственный источник обновления.
+ *
+ * Талон-модуль (дизайн-язык §3): та же анатомия, что канал Rack, — полоса
+ * слева (оранжевая: голос системы; у диагностики — янтарная), caps-бейдж
+ * источника, дельта mono крупно, rationale одной строкой; «Применить» —
+ * клавиша с оранжевой кромкой, A/B — клавиша-переключатель с LED.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Lock, Play, RefreshCw, Undo2 } from "lucide-react";
@@ -18,13 +23,17 @@ import { VOLATILE } from "@/lib/launch";
 import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-drop";
 import { acceptedTrackIndex } from "@/lib/playlist";
 import { Button } from "@/components/ui/button";
+import { Led } from "@/components/hw/led";
+import { Empty } from "@/components/hw/empty";
+import { Notice } from "@/components/hw/notice";
+import { Tray } from "@/components/hw/tray";
 import { Confidence } from "@/components/cockpit/confidence";
 import { PanelSkeleton } from "@/components/cockpit/panel-skeleton";
 import { ReferenceLine } from "@/components/cockpit/reference-line";
 import { cn } from "@/lib/utils";
 
 const AUDIO_FILE = /\.(wav|flac|aiff?|aif|mp3|ogg)$/i;
-/** [▲ Переанализ] после рестарта без bounce: оба источника пути пусты, пока не сделан рендер. */
+/** [Переанализ] после рестарта без bounce: оба источника пути пусты, пока не сделан рендер. */
 const RESTORED_ANALYZE_HINT =
   "Нужен bounce: «Bounce и проверить» в Self-Check — или перетащи WAV сюда";
 /** Подписи типов карточек — словарь §2 спеки (mute_check — v0.4, по сессии). */
@@ -35,6 +44,11 @@ const KIND_LABEL: Record<MixProposal["kind"], string> = {
   phase_check: "фаза",
   mute_check: "mute/solo",
 };
+/** Диагностические карточки: проверить в SoundCraft, применить нечего. */
+const DIAGNOSTIC = new Set<MixProposal["kind"]>(["phase_check", "mute_check"]);
+/** Ссылка в тексте: слово с подчёркиванием. */
+const LINK =
+  "text-ink shrink-0 underline decoration-ink-faint underline-offset-2 hover:decoration-ink";
 
 const hhmm = (ts: number) =>
   new Date(ts).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
@@ -73,7 +87,7 @@ export function MixPanel() {
     channels,
     launch,
   } = useCockpit();
-  const zoneRef = useRef<HTMLElement>(null);
+  const zoneRef = useRef<HTMLDivElement>(null);
 
   // другой bounce-файл из дропа — анализ с ним
   const onDrop = useCallback(
@@ -102,15 +116,15 @@ export function MixPanel() {
   // revert_mix не входит в контракт v0.3 (v1): кнопка выключена во всех средах,
   // клик по ней не должен обещать откат; при появлении команды — true
   const canRevert = false;
-  /** Путь для [▲ переанализ]: проверенный Self-Check файл или последний экспорт. */
+  /** Путь для [Переанализ]: проверенный Self-Check файл или последний экспорт. */
   const bouncePath = selfCheckPath ?? lastExport?.path ?? null;
   const summary = mixSuggestions?.summary ?? null;
   const cards = mixSuggestions?.suggestions ?? [];
-  // [✕ Отклонить] — локальное решение, в manifest не пишется (вопрос §8 — за Lead'ом)
+  // [Отклонить] — локальное решение, в manifest не пишется (вопрос §8 спеки ещё открыт)
   const [dismissed, setDismissed] = useState<Record<string, true>>({});
   const visibleCards = cards.filter((c) => !dismissed[c.id]);
   const dismissedCards = cards.filter((c) => dismissed[c.id]);
-  // палитра точек сводки: имя дорожки → канал принятой партии
+  // палитра полос сводки: имя дорожки → канал принятой партии
   const palette = useMemo(() => acceptedTrackIndex(channels), [channels]);
   const snapshotUp = mixSnapshot?.engine === "up";
   // после рестарта предложений нет, и это не «ещё не спрашивали»: сводка на
@@ -137,10 +151,10 @@ export function MixPanel() {
   if (!engineUp || (mixSnapshot !== null && !snapshotUp)) {
     return (
       <Centered>
-        <p className="text-card-foreground text-sm">
+        <p className="text-ink text-sm">
           Микс живёт в DAW-движке — подключи SoundCraft (точка движка в шапке).
         </p>
-        <p className="text-muted-foreground text-xs">Остальные вкладки работают и без него.</p>
+        <p className="text-ink-soft text-xs">Остальные вкладки работают и без него.</p>
       </Centered>
     );
   }
@@ -153,10 +167,10 @@ export function MixPanel() {
   }
   if (mixError) {
     return (
-      <div className="border-destructive/40 rounded-lg border p-2 text-xs" role="alert">
-        <p className="text-card-foreground mb-0.5 font-medium">Анализ не удался</p>
-        <p className="text-destructive break-words">{mixError}</p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
+      <Notice role="alert" tone="error">
+        <p className="text-ink text-xs font-medium">Анализ не удался</p>
+        <p className="text-error break-words text-xs">{mixError}</p>
+        <div className="flex flex-wrap gap-1.5">
           {mixRetry ? (
             <Button onClick={() => void mixRetry.run()} size="xs" variant="outline">
               {mixRetry.label}
@@ -166,7 +180,7 @@ export function MixPanel() {
             убрать
           </Button>
         </div>
-      </div>
+      </Notice>
     );
   }
 
@@ -177,8 +191,8 @@ export function MixPanel() {
         <ReferenceLine lost={restored ? VOLATILE.referenceLost : null} />
         {/* СВОДКА МИКСА — только цифры из snapshot, ручки в SoundCraft */}
         {mixSnapshot && mixSnapshot.tracks.length > 0 ? (
-          <section aria-label="Сводка микса" className="rounded-xl border p-2">
-            <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
+          <section aria-label="Сводка микса" className="bg-raised rounded border border-ink p-3">
+            <h3 className="text-ink-soft text-[10px] tracking-wider uppercase">
               Сводка микса
             </h3>
             <ul className="mt-1 flex flex-col gap-1">
@@ -188,18 +202,17 @@ export function MixPanel() {
                 return (
                   <li
                     className={cn(
-                      "flex items-center gap-2 font-mono text-[11px]",
-                      track.mute && "text-muted-foreground line-through",
+                      "text-ink flex items-center gap-2 font-mono text-[11px]",
+                      track.mute && "text-ink-soft line-through",
                     )}
                     key={track.id}
                   >
                     <span
                       aria-hidden
-                      className="size-2 shrink-0 rounded-full"
-                      style={{ background: part ? PARTS[part].color : undefined }}
+                      className={cn("h-3 w-[3px] shrink-0", part ? PARTS[part].stripe : "bg-ink-soft")}
                     />
-                    <span className="text-card-foreground min-w-0 flex-1 truncate">{track.name}</span>
-                    <span className="text-muted-foreground shrink-0">
+                    <span className="min-w-0 flex-1 truncate">{track.name}</span>
+                    <span className="text-ink-soft shrink-0">
                       {track.volume_db !== null ? `${signed(track.volume_db, 1)} дБ` : "— дБ"} ·{" "}
                       {pan === "stereo"
                         ? "стерео"
@@ -210,10 +223,10 @@ export function MixPanel() {
                   </li>
                 );
               })}
-              <li className="text-muted-foreground flex items-center gap-2 font-mono text-[11px]">
-                <span aria-hidden className="bg-foreground/40 size-2 shrink-0 rounded-full" />
-                <span className="text-card-foreground min-w-0 flex-1 truncate">Master bounce</span>
-                <span className="shrink-0">
+              <li className="text-ink flex items-center gap-2 font-mono text-[11px]">
+                <span aria-hidden className="bg-ink-soft h-3 w-[3px] shrink-0" />
+                <span className="min-w-0 flex-1 truncate">Master bounce</span>
+                <span className="text-ink-soft shrink-0">
                   {summary
                     ? `${fmt(summary.bounce_lufs)} LUFS`
                     : lastExport
@@ -222,10 +235,11 @@ export function MixPanel() {
                 </span>
               </li>
             </ul>
-            <p className="text-muted-foreground mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+            <p className="text-ink-soft mt-1.5 flex items-center justify-between gap-2 text-[10px]">
               <span>Только цифры из snapshot — ручки крути в SoundCraft</span>
               {abMuted.length > 0 ? (
-                <span className="text-warning shrink-0" title="A/B: заглушенные карточкой треки">
+                <span className="text-warn flex shrink-0 items-center gap-1" title="A/B: заглушенные карточкой треки">
+                  <Led size={6} tone="signal" />
                   A/B: {abMuted.length}
                 </span>
               ) : null}
@@ -236,7 +250,7 @@ export function MixPanel() {
         {mixSuggestions === null ? (
           // empty: предложений ещё не запрашивали — или они не пережили рестарт
           <Centered data-mix={restored ? "volatile" : "empty"}>
-            <p className="text-card-foreground text-sm leading-snug">
+            <p className="text-ink-soft max-w-sm text-sm leading-snug">
               {restored
                 ? VOLATILE.mix
                 : "Пришли bounce — ИИ измерит баланс и предложит 2–3 конкретных движения ручек. Ручки останутся в SoundCraft: применяем только по кнопке."}
@@ -245,7 +259,7 @@ export function MixPanel() {
               <span className="inline-flex" title={bouncePath ? "bounce → анализ → сверка с snapshot" : RESTORED_ANALYZE_HINT}>
                 <Button aria-label="Переанализировать микс" disabled={!bouncePath} onClick={analyze} size="sm" variant="outline">
                   <RefreshCw />
-                  ▲ Переанализ
+                  Переанализ
                 </Button>
               </span>
             ) : (
@@ -259,13 +273,14 @@ export function MixPanel() {
                 </Button>
               </span>
             )}
-            <p className="text-muted-foreground text-xs">или перетащи WAV сюда</p>
+            <p className="text-ink-soft text-xs">или перетащи WAV сюда</p>
           </Centered>
         ) : visibleCards.length === 0 && mixApplied.length === 0 ? (
           // no-suggestions: честный положительный ответ + путь перепроверки
           <Centered>
-            <p className="text-card-foreground text-sm">Заметных перекосов не нашёл — баланс близок к лупу.</p>
-            <p className="text-muted-foreground text-xs">Можно переанализировать после изменений микса.</p>
+            <Empty hint="можно переанализировать после изменений микса">
+              Заметных перекосов не нашёл — баланс близок к лупу.
+            </Empty>
             <Button
               aria-label="Переанализировать микс"
               disabled={!bouncePath}
@@ -281,7 +296,7 @@ export function MixPanel() {
         ) : (
           <section aria-label="Предложения микса" className="flex flex-col gap-1.5">
             <header className="flex items-center justify-between gap-2">
-              <h3 className="text-card-foreground text-xs font-semibold">
+              <h3 className="text-ink text-xs font-semibold">
                 Предложения ({visibleCards.length}) — ИИ измерил, ты решаешь
               </h3>
               <Button
@@ -295,7 +310,7 @@ export function MixPanel() {
                 <RefreshCw />
               </Button>
             </header>
-            <p className="text-muted-foreground text-[10px]">
+            <p className="text-ink-soft text-[10px]">
               каждое применение — одно действие, откатывается кнопкой
             </p>
             {visibleCards.map((card) => (
@@ -312,12 +327,12 @@ export function MixPanel() {
             ))}
             {dismissedCards.map((card) => (
               <p
-                className="text-muted-foreground flex items-center gap-2 text-[11px]"
+                className="text-ink-soft flex items-center gap-2 text-[11px]"
                 key={`dismissed-${card.id}`}
               >
                 отклонено: {card.target.track_name} {card.delta_display}
                 <button
-                  className="text-primary underline"
+                  className={LINK}
                   onClick={() => setDismissed((map) => { const { [card.id]: _, ...rest } = map; return rest; })}
                   type="button"
                 >
@@ -329,20 +344,18 @@ export function MixPanel() {
         )}
 
         {mixApplied.length > 0 ? (
-          <section aria-label="Применено в этой сессии" className="rounded-xl border p-2">
-            <h3 className="text-muted-foreground text-[10px] tracking-wider uppercase">
+          <section aria-label="Применено в этой сессии" className="bg-raised rounded border border-ink p-3">
+            <h3 className="text-ink-soft text-[10px] tracking-wider uppercase">
               Применено в этой сессии ({mixApplied.length})
             </h3>
             <ul className="mt-1 flex flex-col gap-1">
               {mixApplied.map(({ card, at }) => (
-                <li className="flex items-center gap-2 text-[11px]" key={card.id}>
-                  <span aria-hidden className="text-success">
-                    ✓
-                  </span>
-                  <span className="text-card-foreground min-w-0 flex-1 truncate font-mono">
+                <li className="text-ink flex items-center gap-2 text-[11px]" key={card.id}>
+                  <Led size={6} tone="ok" />
+                  <span className="min-w-0 flex-1 truncate font-mono">
                     {card.target.track_name} {card.delta_display}
                   </span>
-                  <span className="text-muted-foreground shrink-0 font-mono">{hhmm(at)}</span>
+                  <span className="text-ink-soft shrink-0 font-mono">{hhmm(at)}</span>
                   <span
                     className="inline-flex"
                     title={
@@ -364,26 +377,25 @@ export function MixPanel() {
                 </li>
               ))}
             </ul>
-            <p className="text-muted-foreground mt-1.5 text-[10px] leading-snug">
+            <p className="text-ink-soft mt-1.5 text-[10px] leading-snug">
               применения видны в сводке и SoundCraft · откат появится с revert_mix (v1)
             </p>
           </section>
         ) : null}
       </div>
 
-      <section
+      <Tray
         {...html5}
-        aria-label="Зона перетаскивания bounce для анализа микса"
-        className={cn(
-          "mt-2 shrink-0 rounded-lg border border-dashed p-2 text-center text-[11px] transition-colors",
-          dragOver ? "border-primary bg-primary/10" : "text-muted-foreground border-border",
-        )}
+        active={dragOver}
+        className="mt-2 shrink-0 px-2 pt-5 pb-2 text-[11px]"
+        label="bounce in"
+        name="Зона перетаскивания bounce для анализа микса"
         ref={zoneRef}
         title="Файл рендера микса (WAV) — анализ сравнит его с лупом и snapshot"
       >
-        Перетащи bounce-WAV — ИИ измерит баланс
-      </section>
-      <p className="text-muted-foreground flex shrink-0 items-start gap-1 text-[10px]">
+        <span className="text-ink-soft">Перетащи bounce-WAV — ИИ измерит баланс</span>
+      </Tray>
+      <p className="text-ink-soft flex shrink-0 items-start gap-1 text-[10px]">
         <Lock aria-hidden className="mt-px size-3 shrink-0" />
         <span>Анализ локальный: bounce, snapshot и метрики не покидают машину.</span>
       </p>
@@ -424,44 +436,44 @@ function SuggestionCard({
     // «применяю…» — до завершения команды карточка уйдёт из списка сама
     window.setTimeout(() => setApplying(false), 1500);
   };
+  const diagnostic = DIAGNOSTIC.has(card.kind);
   return (
-    <article
-      className={cn(
-        "rounded-xl border p-2",
-        card.kind === "phase_check" || card.kind === "mute_check"
-          ? "border-warning/50"
-          : "border-border",
-      )}
-    >
-      <header className="flex items-baseline gap-2">
-        <span className="text-muted-foreground text-[10px] tracking-wider uppercase">
+    <article className="bg-raised relative rounded border border-ink p-3 pl-[15px]">
+      {/* голос системы: предложение ИИ — оранжевая полоса, диагностика — янтарная */}
+      <span
+        aria-hidden
+        className={cn("absolute inset-y-0 left-0 w-[3px]", diagnostic ? "bg-led-warn" : "bg-signal")}
+      />
+      <header className="flex items-center gap-2">
+        <span className="text-ink-soft rounded border px-1.5 text-[9px] leading-4 font-semibold tracking-[0.08em] uppercase">
           {KIND_LABEL[card.kind]}
         </span>
-        <span className="text-card-foreground min-w-0 flex-1 truncate text-xs font-semibold">
-          {card.target.track_name}: {card.delta_display}
+        <span className="text-ink min-w-0 flex-1 truncate text-xs font-semibold">
+          {card.target.track_name}
         </span>
       </header>
-      <p className="text-muted-foreground mt-1 text-[11px] leading-snug">{card.rationale}</p>
+      <p className="text-ink mt-1.5 font-mono text-[15px] leading-5 font-semibold">{card.delta_display}</p>
+      <p className="text-ink-soft mt-0.5 text-[11px] leading-snug">{card.rationale}</p>
       <div className="mt-1.5 flex items-center gap-2">
         <Confidence className="shrink-0" value={card.confidence} />
         {metricLine ? (
-          <span className="text-muted-foreground min-w-0 truncate font-mono text-[10px]" title={metricLine}>
+          <span className="text-ink-soft min-w-0 truncate font-mono text-[10px]" title={metricLine}>
             {metricLine}
           </span>
         ) : null}
       </div>
-      <footer className="mt-1.5 flex items-center gap-1">
+      <footer className="mt-2 flex items-center gap-1">
         {card.kind === "master_target" ? (
-          <Button onClick={onCheckTab} size="xs" variant="outline">
+          <Button onClick={onCheckTab} size="xs" variant="signal">
             Экспорт с target −14
             <ArrowRight />
           </Button>
         ) : card.kind === "phase_check" ? (
-          <span className="text-muted-foreground text-[10px]">
+          <span className="text-ink-soft text-[10px]">
             диагностика: проверь фазу трека в SoundCraft
           </span>
         ) : card.kind === "mute_check" ? (
-          <span className="text-muted-foreground text-[10px]">
+          <span className="text-ink-soft text-[10px]">
             диагностика: проверь mute и solo трека в SoundCraft
           </span>
         ) : (
@@ -473,15 +485,23 @@ function SuggestionCard({
               <Button
                 aria-label={abOn ? "Вернуть трек в микс" : "A/B: заглушить трек"}
                 aria-pressed={abOn}
+                className={cn(abOn && "border-ink bg-sunken")}
                 onClick={onToggleAb}
                 size="icon-xs"
-                variant={abOn ? "secondary" : "outline"}
+                variant="outline"
               >
                 <Play />
               </Button>
             </span>
-            <span className="inline-flex" title="Применить — одно mix_*-действие движка">
-              <Button disabled={applying} onClick={apply} size="xs">
+            {/* LED-бейдж: A/B активен — трек заглушен карточкой */}
+            {abOn ? (
+              <span className="text-ink flex items-center gap-1 text-[10px]">
+                <Led label="A/B активен" size={6} tone="signal" />
+                A/B
+              </span>
+            ) : null}
+            <span className="ml-auto inline-flex" title="Применить — одно mix_*-действие движка">
+              <Button disabled={applying} onClick={apply} size="xs" variant="signal">
                 {applying ? "применяю…" : "Применить"}
               </Button>
             </span>

@@ -47,7 +47,7 @@ export function ParamChips({
                 disabled={disabled}
                 title={active?.hint}
               >
-                <span className="text-ink-faint">{chip.caption}</span>
+                <span className="text-ink-soft">{chip.caption}</span>
                 {active?.label ?? String(current)}
                 <ChevronDown className="size-3" />
               </DropdownMenuTrigger>

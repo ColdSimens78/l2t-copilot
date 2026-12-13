@@ -8,18 +8,24 @@
  *
  * prefers-reduced-motion — блик выключен целиком.
  */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 const CATCH = 0.12;
 
 export function useSpecular<T extends HTMLElement>() {
   const ref = useRef<T>(null);
 
+  // класс возвращается после каждого коммита: React перезаписывает className
+  // целиком, когда проп элемента меняется, и вместе с ним снял бы слой
+  useLayoutEffect(() => {
+    const on = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    ref.current?.classList.toggle("hw-spec", on);
+  });
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    el.classList.add("hw-spec");
     let x = 50;
     let y = 30;
     let targetX = 50;
@@ -53,7 +59,6 @@ export function useSpecular<T extends HTMLElement>() {
       window.cancelAnimationFrame(frame);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerleave", onLeave);
-      el.classList.remove("hw-spec");
     };
   }, []);
 

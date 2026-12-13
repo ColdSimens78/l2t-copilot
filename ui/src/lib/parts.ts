@@ -43,8 +43,12 @@ export interface PartSpec {
   accusative: string;
   /** Что сделает канал: подсказка пустого состояния. */
   hint: string;
-  /** Цвет канала: один для карточки, мини-превью и слоя нот. */
+  /** Цвет канала — токен палитры день/ночь: полоса модуля, мини-превью, слой нот. */
   color: string;
+  /** Тот же канал @ 45% — призрачная заливка (клипы Playlist, слой нот). */
+  ghost: string;
+  /** Полоса канала 3 px — класс заливки того же цвета. */
+  stripe: string;
   chips: ChipSpec[];
   /** Подпись вместо параметра, которого у генератора нет. */
   fixed?: { label: string; hint: string };
@@ -64,7 +68,9 @@ export const PARTS: Record<PartId, PartSpec> = {
     label: "Бас",
     accusative: "бас",
     hint: "линия баса в тональности лупа — фундамент",
-    color: "oklch(0.7 0.16 255)",
+    color: "var(--part-bass)",
+    ghost: "var(--part-bass-ghost)",
+    stripe: "bg-part-bass",
     chips: [
       {
         kind: "enum",
@@ -85,7 +91,9 @@ export const PARTS: Record<PartId, PartSpec> = {
     label: "Аккорды",
     accusative: "аккорды",
     hint: "прогрессия из четырёх аккордов — гармоническая опора",
-    color: "oklch(0.8 0.15 80)",
+    color: "var(--part-chords)",
+    ghost: "var(--part-chords-ghost)",
+    stripe: "bg-part-chords",
     chips: [
       {
         kind: "enum",
@@ -107,7 +115,9 @@ export const PARTS: Record<PartId, PartSpec> = {
     label: "Бит",
     accusative: "бит",
     hint: "бочка на 1 и 3, снейр на 2 и 4, хэты восьмыми — сетка под луп",
-    color: "oklch(0.7 0.19 22)",
+    color: "var(--part-drums)",
+    ghost: "var(--part-drums-ghost)",
+    stripe: "bg-part-drums",
     chips: [
       { kind: "enum", key: "bars", caption: "такты", values: BAR_VALUES, default: 4 },
       {

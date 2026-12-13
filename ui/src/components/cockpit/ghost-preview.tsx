@@ -1,8 +1,11 @@
 /**
  * GhostPreview — мини-превью нот партии (proposal §4.5, паттерн GhostLayer).
  * Формат midi_io без изменений: тики → доля ширины, строки — высоты партии
- * (у бита это lanes бочка/снейра/хэта). Цвет закреплён за каналом и тот же
+ * (у бита это lanes бочки/снейра/хэта). Цвет закреплён за каналом и тот же
  * в Piano Roll. Ноты read-only: правка — только в SoundCraft после accept.
+ *
+ * Светлый сегментный ряд (дизайн-язык §3): углубление surface-sunken с
+ * тонкой рамкой, тактовые линии — штрихи, ноты — краской канала.
  */
 import { useMemo } from "react";
 import type { Note } from "@/types/contract";
@@ -10,6 +13,8 @@ import { TICKS_PER_BAR, previewShape } from "@/lib/piano-roll-notes";
 import { cn } from "@/lib/utils";
 
 const MIN_NOTE_PX = 3;
+
+const FIELD = "bg-sunken relative h-10 overflow-hidden rounded border border-ink/20";
 
 export function GhostPreview({
   notes,
@@ -23,7 +28,7 @@ export function GhostPreview({
 }) {
   const shape = useMemo(() => previewShape(notes), [notes]);
   if (!shape) {
-    return <div aria-hidden className={cn("h-10 rounded-lg bg-muted/40", className)} />;
+    return <div aria-hidden className={cn(FIELD, className)} />;
   }
   const rows = shape.maxPitch - shape.minPitch + 1;
   const rowHeight = 100 / rows;
@@ -32,14 +37,14 @@ export function GhostPreview({
     <div
       aria-hidden
       className={cn(
-        "bg-muted/40 relative h-10 overflow-hidden rounded-lg",
+        FIELD,
         "animate-in fade-in slide-in-from-bottom-2 duration-500",
         className,
       )}
     >
       {Array.from({ length: shape.bars - 1 }, (_, i) => (
         <span
-          className="bg-border absolute inset-y-0 w-px"
+          className="absolute inset-y-0 w-px bg-ink/15"
           key={i}
           style={{ left: `${((i + 1) / shape.bars) * 100}%` }}
         />
@@ -48,7 +53,7 @@ export function GhostPreview({
         const top = (shape.maxPitch - n.note) * rowHeight;
         return (
           <span
-            className="absolute rounded-[2px]"
+            className="absolute rounded-[1px]"
             key={i}
             style={{
               left: `${(n.start / total) * 100}%`,

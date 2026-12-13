@@ -4,9 +4,13 @@
  * pull при открытии вкладки, а после каждого accept_part store переспрашивает
  * состояние сам — проекция и TopBar обновляются одной командой. Принятые
  * партии подсвечены палитрой канала. Правок нет: аранжировку правят в DAW.
+ *
+ * Линейка-таймлайн (дизайн-язык §3): рейка surface-sunken, клипы партий —
+ * прямоугольные сегменты палитры каналов, чужие — графитом; key-маркер —
+ * штрих с mono-подписью.
  */
 import { useEffect, type ReactNode } from "react";
-import { ArrowLeft, Flag } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { PARTS, stripKeyMarker } from "@/lib/parts";
 import { fmt, plural, pluralWord } from "@/lib/format";
@@ -19,6 +23,8 @@ import {
   type PlaylistTrack,
 } from "@/lib/playlist";
 import { Button } from "@/components/ui/button";
+import { Empty } from "@/components/hw/empty";
+import { Led } from "@/components/hw/led";
 import { cn } from "@/lib/utils";
 
 /** При длинной сессии подписываем каждый 4-й такт, чтобы цифры не слипались. */
@@ -41,14 +47,11 @@ export function PlaylistView() {
     const waking = hostStatus === "waking";
     return (
       <Centered>
-        <p className="text-card-foreground flex items-center gap-2 text-sm">
-          <span
-            aria-hidden
-            className={cn("size-2 rounded-full", waking ? "bg-warning animate-pulse" : "bg-destructive")}
-          />
+        <p className="text-ink flex items-center gap-2 text-sm">
+          <Led breathe={waking} size={8} tone={waking ? "warn" : "error"} />
           {waking ? "Движок прогревается…" : "Нет данных: движок спит"}
         </p>
-        <p className="text-muted-foreground text-xs">
+        <p className="text-ink-soft text-xs">
           {waking
             ? "Сессия появится здесь, когда движок поднимется."
             : "Сессии нет — разбуди движок, и дорожки вернутся."}
@@ -78,10 +81,10 @@ export function PlaylistView() {
   return (
     <section aria-label="Playlist — сессия" className="flex min-h-0 flex-1 flex-col gap-2">
       <header className="flex items-center justify-between gap-2">
-        <h3 className="text-card-foreground text-sm font-semibold">
+        <h3 className="text-ink text-sm font-semibold">
           {plural(tracks.length, "дорожка", "дорожки", "дорожек")} · {fmt(seconds)} с
         </h3>
-        <span className="text-muted-foreground truncate font-mono text-[11px]">
+        <span className="text-ink-soft truncate font-mono text-[11px]">
           {busState.tempo !== null ? `${Math.round(busState.tempo)} BPM` : "— BPM"} ·{" "}
           {busState.key_marker ? stripKeyMarker(busState.key_marker) : "—"}
         </span>
@@ -89,8 +92,8 @@ export function PlaylistView() {
 
       {tracks.length === 0 ? (
         <Centered>
-          <p className="text-card-foreground text-sm">Сессия пуста</p>
-          <p className="text-muted-foreground text-xs">
+          <Empty>Сессия пуста</Empty>
+          <p className="text-ink-soft text-xs">
             Прими партию в Channel Rack — она ляжет сюда дорожкой.
           </p>
           <Button onClick={requestRackFocus} size="sm" variant="ghost">
@@ -103,14 +106,14 @@ export function PlaylistView() {
           <div aria-hidden className="flex items-center gap-2">
             <span className="w-28 shrink-0" />
             <div className="relative h-4 flex-1">
-              {/* key-маркер ядра (adopt_loop) стоит в начале сессии — флажок там же */}
+              {/* key-маркер ядра (adopt_loop) стоит в начале сессии — штрих там же */}
               {busState.key_marker ? (
                 <span
-                  className="absolute top-0 left-0 z-10 flex items-center gap-0.5 font-mono text-[10px] leading-none"
+                  className="absolute top-0 left-0 z-10 flex items-center gap-1"
                   title={`key-маркер сессии: ${busState.key_marker}`}
                 >
-                  <Flag aria-hidden className="text-warning size-3 shrink-0" fill="currentColor" />
-                  <span className="text-card-foreground max-w-24 truncate">
+                  <span className="bg-signal h-3 w-[2px]" />
+                  <span className="text-ink max-w-24 truncate font-mono text-[10px] leading-none">
                     {stripKeyMarker(busState.key_marker)}
                   </span>
                 </span>
@@ -119,7 +122,7 @@ export function PlaylistView() {
                 (i > 0 || !busState.key_marker) &&
                 (i % labelEvery === 0 || i === boundaries.length - 1) ? (
                   <span
-                    className="text-muted-foreground absolute top-0 -translate-x-px font-mono text-[10px] leading-none"
+                    className="text-ink-soft absolute top-0 -translate-x-px font-mono text-[10px] leading-none"
                     key={i}
                     style={{ left: `${at * 100}%` }}
                   >
@@ -138,7 +141,7 @@ export function PlaylistView() {
             >
               {boundaries.map((at, i) => (
                 <span
-                  className="bg-foreground/12 absolute inset-y-0 w-px"
+                  className="absolute inset-y-0 w-px bg-ink/12"
                   key={i}
                   style={{ left: `${at * 100}%` }}
                 />
@@ -152,7 +155,7 @@ export function PlaylistView() {
           </div>
         </div>
       )}
-      <p className="text-muted-foreground shrink-0 text-[11px]">
+      <p className="text-ink-soft shrink-0 text-[11px]">
         Только просмотр: аранжировку правят в DAW.
       </p>
     </section>
@@ -168,7 +171,7 @@ function Centered({ children }: { children: ReactNode }) {
 }
 
 function TrackRow({ track, span }: { track: PlaylistTrack; span: number }) {
-  const color = track.part ? PARTS[track.part].color : null;
+  const part = track.part ? PARTS[track.part] : null;
   const notes = track.clips.reduce(
     (sum, clip) => (clip.notes === null ? sum : sum === null ? clip.notes : sum + clip.notes),
     null as number | null,
@@ -176,23 +179,18 @@ function TrackRow({ track, span }: { track: PlaylistTrack; span: number }) {
   return (
     <li className="flex items-center gap-2">
       <span
-        className="text-muted-foreground flex w-28 min-w-0 shrink-0 items-center gap-1.5 font-mono text-[11px]"
+        className={cn(
+          "flex w-28 min-w-0 shrink-0 items-center gap-1.5 font-mono text-[11px]",
+          part ? "text-ink" : "text-ink-soft",
+        )}
         title={[track.name, track.kind, track.instrument].filter(Boolean).join(" · ")}
       >
-        {track.part ? (
-          <span
-            aria-hidden
-            className="size-2 shrink-0 rounded-full"
-            style={{ background: PARTS[track.part].color }}
-          />
-        ) : null}
-        <span className={cn("truncate", track.part ? "text-card-foreground" : "")}>
-          {track.name}
-        </span>
+        {part ? <span aria-hidden className={cn("h-3 w-[3px] shrink-0", part.stripe)} /> : null}
+        <span className="truncate">{track.name}</span>
       </span>
-      <span className="bg-foreground/6 relative h-6 min-w-0 flex-1 rounded">
+      <span className="bg-sunken relative h-6 min-w-0 flex-1 rounded border border-ink/20">
         {track.clips.length === 0 ? (
-          <span className="text-muted-foreground absolute inset-0 flex items-center px-2 text-[10px]">
+          <span className="text-ink-soft absolute inset-0 flex items-center px-2 text-[10px]">
             без клипов
           </span>
         ) : (
@@ -203,20 +201,17 @@ function TrackRow({ track, span }: { track: PlaylistTrack; span: number }) {
             return (
               <span
                 aria-hidden
-                className={cn(
-                  "absolute inset-y-1 rounded-sm border",
-                  !color && "opacity-60",
-                )}
+                className="absolute inset-y-1 rounded-[1px] border"
                 key={i}
                 style={{
                   left: `${left * 100}%`,
                   width: `${width * 100}%`,
-                  ...(color
-                    ? {
-                        background: `color-mix(in oklab, ${color} 55%, transparent)`,
-                        borderColor: color,
-                      }
-                    : undefined),
+                  ...(part
+                    ? { background: part.ghost, borderColor: part.color }
+                    : {
+                        background: "var(--track-foreign-ghost)",
+                        borderColor: "var(--track-foreign)",
+                      }),
                 }}
                 title={`клип ${from}–${to} с${clip.notes !== null ? ` · ${clip.notes} нот` : ""}`}
               />
@@ -224,7 +219,7 @@ function TrackRow({ track, span }: { track: PlaylistTrack; span: number }) {
           })
         )}
       </span>
-      <span className="text-muted-foreground flex w-20 shrink-0 flex-col items-end font-mono text-[10px] leading-none">
+      <span className="text-ink-soft flex w-20 shrink-0 flex-col items-end font-mono text-[10px] leading-none">
         <span>{plural(track.clips.length, "клип", "клипа", "клипов")}</span>
         {notes !== null ? (
           <span className="mt-0.5">

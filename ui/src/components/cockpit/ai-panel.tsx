@@ -55,7 +55,12 @@ export function AiPanel() {
         ]}
         value={aiTab}
       />
-      <div {...tabPanelProps("ai", aiTab)} className="flex min-h-0 flex-1 flex-col p-3">
+      {/* смена вкладки (§5): fade + сдвиг 2 px; key перезапускает вход */}
+      <div
+        {...tabPanelProps("ai", aiTab)}
+        className="flex min-h-0 flex-1 flex-col p-3 animate-in fade-in slide-in-from-bottom-0.5 duration-150 motion-reduce:animate-none"
+        key={aiTab}
+      >
         {aiTab === "xray" ? (
           <XRayPanel />
         ) : aiTab === "check" ? (
