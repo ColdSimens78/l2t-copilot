@@ -58,7 +58,7 @@ export function CenterStage() {
             label: "Playlist",
             badge:
               trackCount > 0 ? (
-                <span className="bg-muted-foreground/30 rounded-full px-1.5 font-mono text-[10px] leading-4 text-card-foreground">
+                <span className="bg-muted-foreground/30 rounded-xl px-1.5 font-mono text-[10px] leading-4 text-card-foreground">
                   {trackCount}
                 </span>
               ) : null,

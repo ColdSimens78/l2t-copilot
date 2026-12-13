@@ -45,7 +45,7 @@ export function AiDock() {
   return (
     <footer
       aria-live="polite"
-      className="bg-card flex items-center gap-2 rounded-2xl border px-3 py-2 font-mono text-xs"
+      className="bg-card flex items-center gap-2 rounded border px-3 py-2 font-mono text-xs"
     >
       <span
         aria-hidden

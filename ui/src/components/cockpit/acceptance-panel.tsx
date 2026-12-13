@@ -127,12 +127,12 @@ export function AcceptancePanel() {
           </p>
           <div
             aria-hidden
-            className="bg-foreground/15 mt-1.5 h-2 overflow-hidden rounded-full"
+            className="bg-foreground/15 mt-1.5 h-2 overflow-hidden rounded-sm"
             role="img"
             aria-label={`Доля принятых: ${Math.round((localAccepted / localDecided) * 100)}%`}
           >
             <div
-              className="bg-success h-full rounded-full"
+              className="bg-success h-full rounded-sm"
               style={{ width: `${Math.round((localAccepted / localDecided) * 100)}%` }}
             />
           </div>

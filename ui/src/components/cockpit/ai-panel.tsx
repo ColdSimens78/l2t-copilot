@@ -22,7 +22,7 @@ export function AiPanel() {
   const light = selfCheck ? overallLight(selfCheckRows(selfCheck, xray, null)) : null;
 
   return (
-    <aside aria-label="AI Panel" className="bg-card flex min-h-0 flex-col gap-2 rounded-2xl border p-3">
+    <aside aria-label="AI Panel" className="bg-card flex min-h-0 flex-col gap-2 rounded border p-3">
       <PanelTabs
         idPrefix="ai"
         label="AI Panel"

@@ -28,7 +28,7 @@ const time = (ts: number) => new Date(ts).toLocaleTimeString("ru-RU", { hour12: 
 const duration = (ms: number) => (ms < 10_000 ? `${fmt(ms, 0)} мс` : `${fmt(ms / 1000)} с`);
 
 const CHIP =
-  "rounded-full border px-2 font-mono text-[11px] leading-5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
+  "rounded-xl border px-2 font-mono text-[11px] leading-5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
 
 export function BusInspector() {
   const { busLog, drawerOpen, setDrawerOpen, launch } = useCockpit();
@@ -60,7 +60,7 @@ export function BusInspector() {
   return (
     <aside
       aria-label="Инспектор шины"
-      className="bg-card text-card-foreground absolute inset-y-0 right-0 z-30 flex w-80 flex-col gap-2 rounded-2xl border p-3 shadow-2xl"
+      className="bg-card text-card-foreground absolute inset-y-0 right-0 z-30 flex w-80 flex-col gap-2 rounded border p-3 shadow-2xl"
     >
       <header className="flex items-center gap-2">
         <h2 className="text-sm font-semibold">Инспектор шины</h2>

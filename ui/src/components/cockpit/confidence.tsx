@@ -27,8 +27,8 @@ export function Confidence({
       )}
       title={`${title ?? `уверенность ${pct(value)}`}${low ? " — низкая, проверь вручную" : ""}`}
     >
-      <span aria-hidden className="bg-foreground/15 h-1 w-12 overflow-hidden rounded-full">
-        <span className="bg-current block h-full rounded-full" style={{ width: pct(Math.min(1, Math.max(0, value))) }} />
+      <span aria-hidden className="bg-foreground/15 h-1 w-12 overflow-hidden rounded-sm">
+        <span className="bg-current block h-full rounded-sm" style={{ width: pct(Math.min(1, Math.max(0, value))) }} />
       </span>
       {pct(value)}
     </span>

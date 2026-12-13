@@ -33,7 +33,7 @@ const WARMING_SHOW_MS = 600;
 function Center() {
   const { xray, xrayError, hasProject } = useCockpit();
   return (
-    <main className="bg-card flex min-h-0 flex-col rounded-2xl border">
+    <main className="bg-card flex min-h-0 flex-col rounded border">
       {xray || (!xrayError && hasProject) ? <CenterStage /> : <DropZone />}
     </main>
   );

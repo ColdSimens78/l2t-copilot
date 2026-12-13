@@ -39,12 +39,12 @@ export function ChannelRack() {
     : "— BPM";
 
   return (
-    <section aria-label="Channel Rack" className="bg-card relative flex min-h-0 flex-col rounded-2xl border p-3">
+    <section aria-label="Channel Rack" className="bg-card relative flex min-h-0 flex-col rounded border p-3">
       {/* навигация из Loop X-Ray («→ К каналам»): короткая обводка Rack */}
       {rackFocusAt !== 0 ? (
         <span
           aria-hidden
-          className="animate-rack-focus pointer-events-none absolute inset-0 rounded-2xl motion-reduce:hidden"
+          className="animate-rack-focus pointer-events-none absolute inset-0 rounded motion-reduce:hidden"
           key={rackFocusAt}
         />
       ) : null}

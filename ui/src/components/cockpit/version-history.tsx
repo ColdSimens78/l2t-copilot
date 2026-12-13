@@ -44,7 +44,7 @@ export function VersionHistory({
             aria-current={isActive ? "true" : undefined}
             aria-pressed={isActive && pinned}
             className={cn(
-              "rounded-full border px-1.5 font-mono text-[11px] leading-5 transition-colors",
+              "rounded-xl border px-1.5 font-mono text-[11px] leading-5 transition-colors",
               isActive && pinned
                 ? "border-foreground bg-foreground text-background"
                 : isActive

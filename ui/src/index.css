@@ -1,3 +1,18 @@
+/**
+ * «Умное железо» v1.1 — дизайн-язык кокпита (docs/ui-design-language-v1.md).
+ *
+ * Слои файла:
+ *   1. шрифты — локальные @fontsource, ноль CDN (§2.2, §7);
+ *   2. токены — имена 1:1 по таблицам спеки (§2.1 палитра, §8.2 день/ночь),
+ *      только hex и rgba, без вычислений (§7);
+ *   3. семантика shadcn поверх токенов — классы bg-card / text-muted-foreground…
+ *      читают эти переменные, смена темы меняет только токены;
+ *   4. тема Tailwind: цвета, кегли, радиусы.
+ *
+ * День — сигнатура продукта и корень (:root); ночь — тот же прибор после
+ * заката, класс `dark` на корне (§8). Тёмные поверхности вне дисплей-вставок
+ * днём запрещены (§6.4).
+ */
 @import "@fontsource/bricolage-grotesque/400.css";
 @import "@fontsource/bricolage-grotesque/500.css";
 @import "@fontsource/bricolage-grotesque/600.css";
@@ -9,82 +24,241 @@
 
 @custom-variant dark (&:is(.dark *));
 
-:root {
-  --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-  --success: oklch(0.696 0.17 162.48);
-  --warning: oklch(0.795 0.184 86.047);
-  --chart-1: oklch(0.63 0.21 22);
-  --chart-2: oklch(0.77 0.16 70);
-  --chart-3: oklch(0.65 0.15 155);
-  --chart-4: oklch(0.55 0.19 265);
-  --chart-5: oklch(0.54 0.2 305);
+/*
+ * Данные прибора — IBM Plex Mono (§2.2): в сборку идут только latin и cyrillic,
+ * woff2. Диапазоны взяты из пакета: у его сабсет-файлов unicode-range нет, и
+ * кириллица лога ушла бы в системный моноширинный.
+ */
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-cyrillic-400-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-cyrillic-500-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-cyrillic-600-normal.woff2") format("woff2");
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+/* §1.5 — «пропорциональный шрифт никогда не рисует число». Кроме явного
+   font-mono у данных это держится на уровне шрифта: лицо с тем же семейством,
+   объявленное позже пакетных, перехватывает цифры — в том числе внутри
+   сгенерированной прозы («микс тише лупа на 4.2 LU»), где каждую цифру
+   отдельно не обернуть. */
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 400;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0030-0039;
+}
+@font-face {
+  font-family: "Bricolage Grotesque";
+  font-style: normal;
+  font-weight: 500 700;
+  src: url("../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0030-0039;
+}
+
+/* ── 2. Токены: ДЕНЬ (§2.1) ────────────────────────────────────────────── */
+:root {
+  color-scheme: light;
+
+  /* корпус */
+  --surface: #E8E6E1;
+  --surface-raised: #F1EFEB;
+  --surface-sunken: #D8D5CE;
+  --display-bg: #1B1B17;
+  --display-text: #D8D5CE;
+  /* приглушённый текст на дисплее — в таблице спеки его нет (см. §примечание
+     у .dark): днём это ink-faint, единственный серый, читаемый на тёмном */
+  --display-muted: #8A877E;
+
+  /* графит */
+  --ink: #1A1A18;
+  --ink-soft: #55524B;
+  --ink-faint: #8A877E;
+
+  /* панельный шов (§2.1 seam): канавка — тёмная линия + светлая кромка снизу */
+  --seam-dark: rgba(26, 26, 24, 0.4);
+  --seam-light: rgba(255, 255, 255, 0.6);
+
+  /* оранжевый — голос системы: активность ИИ и активные управления */
+  --accent: #FF5C00;
+  --accent-deep: #D64E00;
+  --accent-ink: #C24400;
+
+  /* состояния: текст / LED */
+  --ok: #2F7D4F;
+  --ok-led: #35B36A;
+  --warn: #9A6A00;
+  --warn-led: #F0A828;
+  --error: #C2372E;
+  --error-led: #EF4B3A;
+  --led-off: #B8B5AD;
+
+  /* каналы — «материал музыканта», не оранжевый */
+  --part-bass: #33567D;
+  --part-chords: #4A7043;
+  --part-drums: #8C4A3C;
+  --track-foreign: #55524B;
+
+  /* рельеф (§2.3): почти нет теней — только ход клавиши и жёлоб дисплея */
+  --key-rest: 0 1px 0 rgba(26, 26, 24, 0.35);
+  --key-pressed: inset 0 1px 2px rgba(26, 26, 24, 0.3);
+  --display-inset: inset 0 1px 2px rgba(26, 26, 24, 0.25);
+  --specular: rgba(255, 255, 255, 0.06);
+
+  /* ── 3. Семантика shadcn поверх токенов ─────────────────────────────── */
+  --background: var(--surface);
+  --foreground: var(--ink);
+  --card: var(--surface-raised);
+  --card-foreground: var(--ink);
+  --popover: var(--surface-raised);
+  --popover-foreground: var(--ink);
+  /* активный чип — заливка графитом, текст цветом корпуса */
+  --primary: var(--ink);
+  --primary-foreground: var(--surface);
+  --secondary: var(--surface-sunken);
+  --secondary-foreground: var(--ink);
+  --muted: var(--surface-sunken);
+  --muted-foreground: var(--ink-soft);
+  /* слот hover/selected у shadcn зовётся accent; оранжевый accent спеки —
+     отдельный токен, в классы выходит как signal */
+  --hover: var(--surface-sunken);
+  --hover-foreground: var(--ink);
+  --destructive: var(--error);
+  --border: var(--ink);
+  --input: var(--ink);
+  --ring: var(--ink);
+  --success: var(--ok);
+  --warning: var(--warn);
+  /* дорожки аудио-компонентов (piano roll, таймлайн) красятся из этих же */
+  --chart-1: var(--part-bass);
+  --chart-2: var(--part-chords);
+  --chart-3: var(--part-drums);
+  --chart-4: var(--accent);
+  --chart-5: var(--track-foreign);
+  --mute: var(--warn-led);
+  --solo: var(--ok-led);
+}
+
+/* ── 8.2 Токены: НОЧЬ — тоновая инверсия того же прибора ──────────────── */
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
-  --success: oklch(0.696 0.17 162.48);
-  --warning: oklch(0.795 0.184 86.047);
-  --chart-1: oklch(0.7 0.19 22);
-  --chart-2: oklch(0.8 0.15 70);
-  --chart-3: oklch(0.72 0.15 155);
-  --chart-4: oklch(0.65 0.17 265);
-  --chart-5: oklch(0.65 0.18 305);
+  color-scheme: dark;
+
+  --surface: #26241F;
+  --surface-raised: #2E2C26;
+  --surface-sunken: #201E1A;
+  --display-bg: #121110;
+  --display-text: #C7C3B8;
+  /* днём здесь ink-faint; ночью он на дисплее даёт около 2.3:1, поэтому
+     берём ink-soft ночной таблицы (≈ 5.7:1) — единственное значение вне §8.2 */
+  --display-muted: #96918A;
+
+  --ink: #D6D2C4;
+  --ink-soft: #96918A;
+  --ink-faint: #5F5B54;
+
+  /* шов перевёрнут: линия + тёмная щель снизу */
+  --seam-dark: #3A372F;
+  --seam-light: #121110;
+
+  --accent: #E05300;
+  --accent-deep: #B34300;
+  --accent-ink: #FF7A33;
+
+  --ok: #6FB98C;
+  --ok-led: #4FC07F;
+  --warn: #C9962E;
+  --warn-led: #F5B84A;
+  --error: #D96A5C;
+  --error-led: #F25B48;
+  --led-off: #4A473F;
+
+  --part-bass: #6B8FB8;
+  --part-chords: #7DA06F;
+  --part-drums: #B87868;
+  --track-foreign: #96918A;
+
+  --key-rest: 0 1px 0 rgba(0, 0, 0, 0.5);
+  --key-pressed: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+  --display-inset: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  --specular: rgba(255, 232, 196, 0.035);
 }
 
 @theme inline {
   --font-sans: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
   --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* кегли §2.2: база 13, данные 12–13, капсы 10–11, заголовки 14–15;
+     интерлиньяж кратен 4 px */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 15px;
+  --text-base--line-height: 20px;
+  --text-caps: 10px;
+  --text-caps--line-height: 16px;
+
+  /* радиусы §2.3: панель 2, клавиша 3, дисплей-вставка 4; крупнее 4 — не железо.
+     Верх шкалы зажат до 3 px: класс вроде rounded-2xl не сможет раздуть угол */
+  --radius: 2px;
+  --radius-sm: 1px;
+  --radius-md: 2px;
+  --radius-lg: 2px;
+  --radius-xl: 3px;
+  --radius-2xl: 3px;
+  --radius-3xl: 3px;
+  --radius-4xl: 3px;
+  --radius-key: 3px;
+  --radius-display: 4px;
+
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -97,26 +271,43 @@
   --color-secondary-foreground: var(--secondary-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--hover);
+  --color-accent-foreground: var(--hover-foreground);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
   --color-success: var(--success);
   --color-warning: var(--warning);
+
+  /* токены спеки в классах: bg-raised, text-ink-soft, border-signal… */
+  --color-surface: var(--surface);
+  --color-raised: var(--surface-raised);
+  --color-sunken: var(--surface-sunken);
+  --color-display: var(--display-bg);
+  --color-display-text: var(--display-text);
+  --color-display-muted: var(--display-muted);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-ink-faint: var(--ink-faint);
+  --color-signal: var(--accent);
+  --color-signal-deep: var(--accent-deep);
+  --color-signal-ink: var(--accent-ink);
+  --color-led-ok: var(--ok-led);
+  --color-led-warn: var(--warn-led);
+  --color-led-error: var(--error-led);
+  --color-led-off: var(--led-off);
+  --color-part-bass: var(--part-bass);
+  --color-part-chords: var(--part-chords);
+  --color-part-drums: var(--part-drums);
+  --color-track-foreign: var(--track-foreign);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
   /* Channel Rack: обводка-навигация из Loop X-Ray («→ К каналам») */
   --animate-rack-focus: rack-focus 1.6s ease-out;
   @keyframes rack-focus {
@@ -154,9 +345,9 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    /* тонкая полоса прокрутки под тёмный кокпит (стандартная — светлая, бросается в глаза) */
+    /* тонкая полоса прокрутки в цвет линеек (стандартная бросается в глаза) */
     scrollbar-width: thin;
-    scrollbar-color: color-mix(in oklab, var(--foreground) 25%, transparent) transparent;
+    scrollbar-color: var(--ink-faint) transparent;
   }
   /* A sideways swipe at the end of a scroll is not the browser's back. */
   html,
@@ -165,5 +356,32 @@
   }
   body {
     @apply bg-background font-sans text-foreground;
+    /* табличные цифры — наследуются всем текстом (§2.2) */
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* ── 8.1 Смена темы: кросс-фейд поверхностей 160 мс ──────────────────────
+   Класс стоит на корне только на время переключения (lib/theme.ts), поэтому
+   ход клавиш и дыхание LED в остальное время не задет. */
+.theme-fade,
+.theme-fade *,
+.theme-fade *::before,
+.theme-fade *::after {
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    fill 160ms ease,
+    stroke 160ms ease,
+    box-shadow 160ms ease !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-fade,
+  .theme-fade *,
+  .theme-fade *::before,
+  .theme-fade *::after {
+    transition: none !important;
   }
 }

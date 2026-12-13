@@ -15,6 +15,7 @@ import { basenameOf } from "@/lib/launch";
 import { useCockpit } from "@/store/cockpit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ThemeRocker } from "@/components/hw/rocker";
 import { cn } from "@/lib/utils";
 
 const engineLabelOf = (status: BusState["engine"]) =>
@@ -55,7 +56,7 @@ export function TopBar() {
   const key = busState?.key_marker ? stripKeyMarker(busState.key_marker) : "—";
 
   return (
-    <header className="bg-card flex items-center gap-3 rounded-2xl border px-3 py-2">
+    <header className="bg-card flex items-center gap-3 rounded border px-3 py-2">
       {hostStatus === "up" ? (
         <span className="flex items-center gap-2 text-sm" title={engineLabel}>
           <EngineDot />
@@ -125,6 +126,7 @@ export function TopBar() {
         ) : null}
       </div>
 
+      <ThemeRocker />
       <Button
         aria-expanded={drawerOpen}
         aria-label="Инспектор шины"

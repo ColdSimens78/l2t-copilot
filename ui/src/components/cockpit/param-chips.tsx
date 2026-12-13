@@ -17,7 +17,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const CHIP =
-  "inline-flex h-6 items-center gap-1 rounded-full border px-2 text-xs whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-6 items-center gap-1 rounded-xl border px-2 text-xs whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50";
 
 export function ParamChips({
   part,

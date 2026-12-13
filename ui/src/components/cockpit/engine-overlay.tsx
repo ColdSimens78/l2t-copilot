@@ -81,7 +81,7 @@ export function EngineOverlay() {
     >
       <div
         className={cn(
-          "bg-card text-card-foreground flex w-full max-w-sm flex-col gap-3 rounded-2xl border p-4 shadow-2xl",
+          "bg-card text-card-foreground flex w-full max-w-sm flex-col gap-3 rounded border p-4 shadow-2xl",
           waking ? "border-warning/50" : "border-destructive/50",
         )}
       >

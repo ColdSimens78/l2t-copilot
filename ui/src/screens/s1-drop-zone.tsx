@@ -47,7 +47,7 @@ export function DropZone() {
         {...html5}
         aria-label="Зона перетаскивания лупа"
         className={cn(
-          "rounded-3xl border-2 border-dashed p-10 text-center transition-colors",
+          "rounded border-2 border-dashed p-10 text-center transition-colors",
           dragOver ? "border-primary bg-primary/10" : "border-border",
           analyzing && "animate-pulse",
         )}

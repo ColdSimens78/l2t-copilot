@@ -287,10 +287,10 @@ export function XRayPanel() {
               </div>
               <div
                 aria-hidden
-                className="bg-foreground/15 mt-1 h-1 overflow-hidden rounded-full"
+                className="bg-foreground/15 mt-1 h-1 overflow-hidden rounded-sm"
               >
                 <div
-                  className="bg-foreground/60 h-full rounded-full"
+                  className="bg-foreground/60 h-full rounded-sm"
                   style={{
                     width: pct(Math.min(1, xray.onset_density / DENSITY_FULL)),
                   }}

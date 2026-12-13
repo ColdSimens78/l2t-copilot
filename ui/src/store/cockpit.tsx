@@ -54,6 +54,7 @@ import {
 } from "@/lib/parts";
 import { fmt } from "@/lib/format";
 import { resolveLaunch, restoredToast, sessionErrorToast, type LaunchState } from "@/lib/launch";
+import { readTheme, switchTheme, type Theme } from "@/lib/theme";
 import { targetLabel } from "@/lib/xray";
 import {
   applySuggestion as applyChannelSuggestion,
@@ -243,6 +244,9 @@ export interface CockpitStore {
   busLog: BusLogEvent[];
   drawerOpen: boolean;
   setDrawerOpen: (open: boolean) => void;
+  /** День/ночь (дизайн-язык §8): выбор пользователя, хранится вне манифеста. */
+  theme: Theme;
+  setTheme: (theme: Theme) => void;
   // AI Dock
   dockPending: DockPending | null;
   dockLine: DockLine | null;
@@ -380,6 +384,12 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   );
   const [busLog, setBusLog] = useState<BusLogEvent[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // класс на корне применён до первого кадра (main.tsx) — здесь только состояние рокера
+  const [theme, setThemeState] = useState<Theme>(readTheme);
+  const setTheme = useCallback((next: Theme) => {
+    setThemeState(next);
+    switchTheme(next);
+  }, []);
   const [engineOverlay, setEngineOverlay] = useState(false);
   const [dockPending, setDockPending] = useState<DockPending | null>(null);
   const [dockLine, setDockLine] = useState<DockLine | null>(null);
@@ -1085,6 +1095,8 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       busLog,
       drawerOpen,
       setDrawerOpen,
+      theme,
+      setTheme,
       dockPending,
       dockLine,
       dockBackground,
@@ -1138,6 +1150,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       selectedBpm, adopting, channels, musicContext, rackFocusAt, requestRackFocus,
       selectChannelVersion, markAuditioned, checking, selfCheck, selfCheckPath,
       selfCheckError, dismissSelfCheckError, selfCheckRetry, lastExport, exporting, busLog, drawerOpen,
+      theme, setTheme,
       dockPending, dockLine, dockBackground, dismissDock, toasts, pushToast, dismissToast,
       analyzeLoop, retryAnalyze, adoptLoop, generatePart, regenerate, retryChannel,
       acceptPart, rejectPart, acceptAllReady, runSelfCheck, exportAndCheck, exportWav, refreshBusState,
