@@ -2,8 +2,9 @@
  * Стрелочный LUFS-метр (дизайн-язык §4.1): шкала −20…−8 LUFS на дуге
  * −60°…+60°, зоны целей Spotify −14 и Apple −16 (допуск ядра ±1 LU), стрелка
  * с инерцией — пружина с демпфированием: доходит до значения с перелётом ~6%
- * и успокаивается без дрожания покоя. Под шкалой — только те цифры, что есть
- * у отчёта: achieved всегда, delta и verdict — когда проверен файл экспорта.
+ * и успокаивается без дрожания покоя. Цифры — только те, что есть у отчёта:
+ * achieved — на приборе, под осью; delta и verdict строкой под шкалой, когда
+ * проверен файл экспорта.
  *
  * Громкость — значение, а не оценка: стрелка стоит на achieved LUFS, verdict
  * словами — ядро. При reduced motion стрелка встаёт на место сразу.
@@ -115,7 +116,7 @@ export function NeedleMeter({
   verdict,
   className,
 }: {
-  /** Achieved LUFS; null — замера нет, стрелка на упоре. */
+  /** Achieved LUFS — на шкале прибора; null — замера нет, стрелка на упоре. */
   lufs: number | null;
   /** Цель последнего экспорта — её зона и подпись на шкале подсвечены. */
   target?: MasterTarget | null;
@@ -206,23 +207,29 @@ export function NeedleMeter({
           y2={CY - R_MARK_IN + 10}
         />
         <circle className="fill-ink" cx={CX} cy={CY} r={5} />
+        {/* achieved — на самом приборе, под осью: строка под шкалой не ест высоту панели */}
+        <text
+          className="fill-ink font-mono"
+          fontSize={9}
+          textAnchor="middle"
+          x={CX}
+          y={CY + 12}
+        >
+          achieved {lufs === null ? "—" : `${fmt(lufs, 1)} LUFS`}
+        </text>
       </svg>
-      <p className="text-ink flex flex-wrap gap-x-3.5 font-mono text-[11px] leading-4">
-        <span>
-          achieved{" "}
-          <b className="font-semibold">{lufs === null ? "—" : `${fmt(lufs, 1)} LUFS`}</b>
-        </span>
-        {delta !== null && delta !== undefined ? (
+      {delta !== null && delta !== undefined ? (
+        <p className="text-ink flex flex-wrap gap-x-3.5 font-mono text-[11px] leading-4">
           <span>
             delta <b className="font-semibold">{signed(delta, 1)} LU</b>
           </span>
-        ) : null}
-        {verdict ? (
-          <span>
-            verdict <b className="font-semibold">{verdict}</b>
-          </span>
-        ) : null}
-      </p>
+          {verdict ? (
+            <span>
+              verdict <b className="font-semibold">{verdict}</b>
+            </span>
+          ) : null}
+        </p>
+      ) : null}
     </div>
   );
 }

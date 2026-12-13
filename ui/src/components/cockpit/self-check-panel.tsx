@@ -200,7 +200,7 @@ export function SelfCheckPanel() {
           <div className="flex flex-col gap-2">
             <section
               aria-label="Итог проверки"
-              className={cn("bg-raised relative rounded border p-3", LIGHTS[light].border)}
+              className={cn("bg-raised relative rounded border p-2", LIGHTS[light].border)}
             >
               <span
                 aria-hidden
@@ -258,84 +258,27 @@ export function SelfCheckPanel() {
             </section>
 
             {/* строки-вердикты — mono на дисплей-вставке */}
-            <Display aria-label="Строки проверки" className="p-2.5">
+            <Display aria-label="Строки проверки" className="p-2">
               <ul className="flex flex-col gap-2">
                 {rows.map((row) => (
-                  <li
-                    className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-2 text-xs leading-4"
-                    key={row.metric}
-                  >
-                    <span className="text-display-muted">{row.label}</span>
-                    <span className="flex items-center gap-1.5">
-                      <Led size={6} tone={LIGHTS[row.light].tone} />
-                      <span className="text-display-text font-mono">{row.value}</span>
+                  <li className="text-xs leading-4" key={row.metric}>
+                    <span className="grid grid-cols-[5.25rem_minmax(0,1fr)] gap-x-2">
+                      <span className="text-display-muted">{row.label}</span>
+                      <span className="flex items-center gap-1.5">
+                        <Led size={6} tone={LIGHTS[row.light].tone} />
+                        <span className="text-display-text font-mono">{row.value}</span>
+                      </span>
                     </span>
-                    <span className="text-display-muted col-start-2 leading-snug">
-                      {row.note}
-                    </span>
+                    {/* толкование — во всю ширину дисплея: строка остаётся двухстрочной */}
+                    <span className="text-display-muted block leading-snug">{row.note}</span>
                   </li>
                 ))}
               </ul>
             </Display>
-
-            {mastering ? (
-              <section
-                aria-label="Цель громкости"
-                className={cn(
-                  "bg-raised relative rounded border p-3",
-                  LIGHTS[masteringLight(mastering.verdict)].border,
-                )}
-              >
-                <span
-                  aria-hidden
-                  className={cn(
-                    "absolute inset-y-0 left-0 w-[3px]",
-                    LIGHTS[masteringLight(mastering.verdict)].stripe,
-                  )}
-                />
-                <div className="flex items-center justify-between gap-2 pl-1 text-xs">
-                  <span className="text-ink font-medium">
-                    Цель: {targetLabel(lastExport?.target ?? "none")}
-                  </span>
-                  <span
-                    className={cn(
-                      "text-right font-mono",
-                      LIGHTS[masteringLight(mastering.verdict)].text,
-                    )}
-                  >
-                    {MASTERING_VERDICTS[mastering.verdict]}
-                  </span>
-                </div>
-                <NeedleMeter
-                  className="mt-1"
-                  delta={mastering.delta}
-                  lufs={mastering.achieved_lufs}
-                  target={lastExport?.target ?? null}
-                />
-                <p className="text-ink-soft mt-1 text-[11px] leading-snug">
-                  {mastering.applied === "gain"
-                    ? "точный гейн до цели (служебная scratch-сессия движка)"
-                    : mastering.applied === "normalize"
-                      ? "normalize-потолок −0.1 dBFS: пикового запаса до цели не хватило"
-                      : "файл без изменений"}{" "}
-                  · {mastering.measured_by === "analyzer" ? "замер анализатором по файлу" : "замер движком"}
-                </p>
-                {mastering.verdict !== "on_target" ? (
-                  <p className="text-ink-soft mt-0.5 text-[11px] leading-snug">
-                    Точный гейн сходится с целью, когда хватает запаса по пику; иначе нормализация
-                    упирается в потолок −0.1 dBFS — остаток закрывается лимитером в DAW.
-                  </p>
-                ) : null}
-              </section>
-            ) : (
-              <section aria-label="Громкость микса" className="bg-raised rounded border border-ink p-3">
-                <NeedleMeter lufs={mix} />
-              </section>
-            )}
-
-            {/* «Что делать» — над деталями: на стартовом размере окна блок с кнопками фикса виден без прокрутки */}
+            {/* «Что делать» — над деталями (метр, полосы): на стартовом размере окна блок
+                с кнопками фикса и сам метр видны без прокрутки */}
             {clash || (loud && offTarget) ? (
-              <section aria-label="Что делать" className="bg-sunken flex flex-col gap-1.5 rounded p-3 text-xs">
+              <section aria-label="Что делать" className="bg-sunken flex flex-col gap-1.5 rounded p-2 text-xs">
                 {clash ? (
                   <>
                     <p className="text-ink font-medium">Кандидаты на перегенерацию</p>
@@ -389,6 +332,62 @@ export function SelfCheckPanel() {
                 ) : null}
               </section>
             ) : null}
+
+
+            {mastering ? (
+              <section
+                aria-label="Цель громкости"
+                className={cn(
+                  "bg-raised relative rounded border p-2",
+                  LIGHTS[masteringLight(mastering.verdict)].border,
+                )}
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute inset-y-0 left-0 w-[3px]",
+                    LIGHTS[masteringLight(mastering.verdict)].stripe,
+                  )}
+                />
+                <div className="flex items-center justify-between gap-2 pl-1 text-xs">
+                  <span className="text-ink font-medium">
+                    Цель: {targetLabel(lastExport?.target ?? "none")}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-right font-mono",
+                      LIGHTS[masteringLight(mastering.verdict)].text,
+                    )}
+                  >
+                    {MASTERING_VERDICTS[mastering.verdict]}
+                  </span>
+                </div>
+                <NeedleMeter
+                  className="mt-1"
+                  delta={mastering.delta}
+                  lufs={mastering.achieved_lufs}
+                  target={lastExport?.target ?? null}
+                />
+                <p className="text-ink-soft mt-1 text-[11px] leading-snug">
+                  {mastering.applied === "gain"
+                    ? "точный гейн до цели (служебная scratch-сессия движка)"
+                    : mastering.applied === "normalize"
+                      ? "normalize-потолок −0.1 dBFS: пикового запаса до цели не хватило"
+                      : "файл без изменений"}{" "}
+                  · {mastering.measured_by === "analyzer" ? "замер анализатором по файлу" : "замер движком"}
+                </p>
+                {mastering.verdict !== "on_target" ? (
+                  <p className="text-ink-soft mt-0.5 text-[11px] leading-snug">
+                    Точный гейн сходится с целью, когда хватает запаса по пику; иначе нормализация
+                    упирается в потолок −0.1 dBFS — остаток закрывается лимитером в DAW.
+                  </p>
+                ) : null}
+              </section>
+            ) : (
+              <section aria-label="Громкость микса" className="bg-raised rounded border border-ink p-2">
+                <NeedleMeter lufs={mix} />
+              </section>
+            )}
 
             <section>
               <Caps>Полосы · что добавили слои</Caps>

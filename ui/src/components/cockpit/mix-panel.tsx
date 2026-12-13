@@ -191,7 +191,7 @@ export function MixPanel() {
         <ReferenceLine lost={restored ? VOLATILE.referenceLost : null} />
         {/* СВОДКА МИКСА — только цифры из snapshot, ручки в SoundCraft */}
         {mixSnapshot && mixSnapshot.tracks.length > 0 ? (
-          <section aria-label="Сводка микса" className="bg-raised rounded border border-ink p-3">
+          <section aria-label="Сводка микса" className="bg-raised rounded border border-ink p-2">
             <h3 className="text-ink-soft text-[10px] tracking-wider uppercase">
               Сводка микса
             </h3>
@@ -278,7 +278,7 @@ export function MixPanel() {
         ) : visibleCards.length === 0 && mixApplied.length === 0 ? (
           // no-suggestions: честный положительный ответ + путь перепроверки
           <Centered>
-            <Empty hint="можно переанализировать после изменений микса">
+            <Empty hint="Можно переанализировать после изменений микса.">
               Заметных перекосов не нашёл — баланс близок к лупу.
             </Empty>
             <Button
@@ -344,7 +344,7 @@ export function MixPanel() {
         )}
 
         {mixApplied.length > 0 ? (
-          <section aria-label="Применено в этой сессии" className="bg-raised rounded border border-ink p-3">
+          <section aria-label="Применено в этой сессии" className="bg-raised rounded border border-ink p-2">
             <h3 className="text-ink-soft text-[10px] tracking-wider uppercase">
               Применено в этой сессии ({mixApplied.length})
             </h3>
@@ -438,7 +438,7 @@ function SuggestionCard({
   };
   const diagnostic = DIAGNOSTIC.has(card.kind);
   return (
-    <article className="bg-raised relative rounded border border-ink p-3 pl-[15px]">
+    <article className="bg-raised relative rounded border border-ink p-2 pl-[15px]">
       {/* голос системы: предложение ИИ — оранжевая полоса, диагностика — янтарная */}
       <span
         aria-hidden

@@ -71,7 +71,7 @@ export function CenterStage() {
       />
       <div
         {...tabPanelProps("center", view)}
-        className="flex min-h-0 flex-1 flex-col p-3 animate-in fade-in slide-in-from-bottom-0.5 duration-150 motion-reduce:animate-none"
+        className="flex min-h-0 flex-1 flex-col p-2 animate-in fade-in slide-in-from-bottom-0.5 duration-150 motion-reduce:animate-none"
         key={view}
       >
         {view === "layers" ? <LayersStage /> : <PlaylistView />}

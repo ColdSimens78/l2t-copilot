@@ -34,8 +34,13 @@ import { cn } from "@/lib/utils";
 /** Порог честности малых выборок (спека §0.2). */
 const SMALL_SAMPLE = 10;
 
-/** Модуль счётной панели: лицо на корпусе, граница — шов. */
-const PLATE = "bg-raised rounded border border-ink p-3";
+/** Модуль счётной панели: лицо на корпусе, граница — шов; поля — как до пересадки, панель не разжимается. */
+const PLATE = "bg-raised rounded border border-ink px-3 py-2";
+
+/** Заголовок модуля — гравировка в прежнюю строку 15 px. */
+function Head({ children }: { children: string }) {
+  return <Caps className="leading-[15px]">{children}</Caps>;
+}
 
 export function AcceptancePanel() {
   const {
@@ -126,7 +131,7 @@ export function AcceptancePanel() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
       {/* общая фраза спеки §2 — по решениям этой сессии (знаменатель честный:
           решённые; манифест ниже — факты ядра, total включает нерешённые) */}
       {localDecided > 0 ? (
@@ -163,7 +168,7 @@ export function AcceptancePanel() {
 
       {/* сводка манифеста — факты ядра (аудит: total включает нерешённые) */}
       <section aria-label="Сводка манифеста" className={PLATE}>
-        <Caps>Манифест проекта</Caps>
+        <Head>Манифест проекта</Head>
         {total === 0 ? (
           <p className="text-ink-soft mt-1 text-xs leading-snug">
             Записей нет — решения появятся после первых решений в Channel Rack.
@@ -187,7 +192,7 @@ export function AcceptancePanel() {
 
       {/* решения этой сессии — история каналов (решение по аудиту: C7 версий не несёт) */}
       <section aria-label="Решения этой сессии" className={PLATE}>
-        <Caps>По каналам · эта сессия</Caps>
+        <Head>По каналам · эта сессия</Head>
         {local.length === 0 ? (
           <p className="text-ink-soft mt-1 text-xs leading-snug">
             В этой сессии версии ещё не решались — работай в Channel Rack, ленты заполнятся
@@ -209,7 +214,7 @@ export function AcceptancePanel() {
       {/* режимы (спека §2): v0 каждое решение инициирует UI — только ручной */}
       {localDecided > 0 ? (
         <section aria-label="Режимы" className={cn(PLATE, "text-xs")}>
-          <Caps>Режимы</Caps>
+          <Head>Режимы</Head>
           <p className="text-ink mt-1 font-mono">
             ручной: <span className="text-ok">{localDecided}</span>
           </p>
@@ -223,7 +228,7 @@ export function AcceptancePanel() {
       {/* факты генерации (прокси PRD §4) — по последней версии канала этой сессии */}
       {local.length > 0 ? (
         <section aria-label="Факты генерации" className={cn(PLATE, "text-xs")}>
-          <Caps>Факты генерации · последняя версия</Caps>
+          <Head>Факты генерации · последняя версия</Head>
           <ul className="mt-1 flex flex-col gap-1">
             {local.map(({ part, versions }) => {
               const fact = generationFact(part, versions.at(-1)!.suggestion);
@@ -322,20 +327,27 @@ function PartRibbon({ part, versions }: { part: PartId; versions: ChannelVersion
   );
 }
 
-/** Строка приватности — суть фичи (спека §0.1, тексты §6): заводская маркировка. */
+/**
+ * Строка приватности — суть фичи (спека §0.1, тексты §6): caps-гравировка
+ * «LOCAL · NO CLOUD» (дизайн-язык, строка «Статистика») и под ней фраза §6
+ * дословно — всегда видна внизу панели.
+ */
 function Privacy({ onCopy }: { onCopy?: () => void }) {
   return (
-    <section aria-label="Приватность" className="mt-auto shrink-0 rounded border border-dashed border-ink p-3 text-[11px]">
-      <Caps>local · no cloud</Caps>
+    <section
+      aria-label="Приватность"
+      className="mt-auto shrink-0 rounded border border-dashed border-ink p-2.5 text-[11px]"
+    >
+      <Caps className="flex items-center gap-1.5 leading-[15px]">
+        <Lock aria-hidden className="size-3 shrink-0" />
+        local · no cloud
+      </Caps>
       <p
-        className="text-ink-soft mt-1 flex items-start gap-1 leading-snug"
+        className="text-ink-soft mt-0.5 leading-snug"
         title="manifest.json лежит в staging/ workspace. Удалишь файл — статистика начнётся с нуля."
       >
-        <Lock aria-hidden className="mt-0.5 size-3 shrink-0" />
-        <span>
-          Всё локально: считается из manifest.json в папке твоего проекта. Без облака, без
-          телеметрии, без отправки данных.
-        </span>
+        Всё локально: считается из manifest.json в папке твоего проекта. Без облака, без
+        телеметрии, без отправки данных.
       </p>
       {onCopy ? (
         <Button className="mt-1.5" onClick={onCopy} size="xs" variant="outline">
