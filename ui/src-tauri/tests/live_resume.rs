@@ -168,6 +168,9 @@ async fn session_reads_see_yesterdays_project_on_a_live_engine() {
     // «файл побили»: сессия не открывается — окно должно увидеть это как
     // session-error, а файл остаётся каким был. Что отвечает движок без
     // открытой сессии — печатается: от этого зависит, как окно это опознает.
+    // Прежний файл возвращается на место в конце: каталог остаётся вчерашним
+    // проектом и годится для прогона настоящего окна.
+    let valid = std::fs::read(&session).unwrap();
     let broken = b"{ not a session";
     std::fs::write(&session, broken).unwrap();
     let mut core3 = CockpitCore::connect_in(analyzer, midi_gen, staging).await;
@@ -189,4 +192,5 @@ async fn session_reads_see_yesterdays_project_on_a_live_engine() {
     };
     eprintln!("bus after a failed open: engine={:?} tracks={}", bus.engine, bus.tracks.len());
     take_core(state.clone()).await.shutdown().await;
+    std::fs::write(&session, valid).unwrap();
 }
