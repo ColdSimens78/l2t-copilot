@@ -48,7 +48,7 @@ export function ThemeRocker() {
   return (
     <div
       aria-label="День / ночь"
-      className="flex h-[22px] w-[76px] gap-0.5 rounded-[3px] border border-ink bg-sunken p-0.5"
+      className="flex h-[22px] w-24 gap-0.5 rounded-[3px] border border-ink bg-sunken p-0.5"
       role="group"
       title="День / ночь — та же панель после заката"
     >

@@ -3,8 +3,25 @@ import { cva, type VariantProps } from "class-variance-authority";
 
 import { cn } from "@/lib/utils";
 
+/**
+ * Клавиша (дизайн-язык §1.4, §5): у всякой кнопки есть ход — 2 px вниз, рельеф
+ * покоя уходит при нажатии. Грань 3 px. Главная клавиша залита графитом;
+ * `signal` — с оранжевой кромкой слева: решение принял человек; `display` —
+ * тёмная клавиша на дисплей-вставке.
+ */
+const TRAVEL =
+  "enabled:active:not-aria-[haspopup]:translate-y-[2px] enabled:active:not-aria-[haspopup]:shadow-none";
+
 const buttonVariants = cva(
-  "focus-visible:border-ring focus-visible:ring-ring/30 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:aria-invalid:border-destructive/50 rounded-xl border border-transparent bg-clip-padding text-sm font-medium focus-visible:ring-3 aria-invalid:ring-3 active:not-aria-[haspopup]:translate-y-px [&_svg:not([class*='size-'])]:size-4 group/button inline-flex shrink-0 items-center justify-center whitespace-nowrap transition-all outline-none select-none disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  [
+    "group/button inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-ink bg-clip-padding font-semibold",
+    "shadow-[var(--key-rest)] outline-none select-none",
+    "transition-[transform,box-shadow,background-color,border-color,color] duration-[90ms] ease-[cubic-bezier(0.3,0,0.2,1)]",
+    "focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30",
+    "aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20",
+    "disabled:pointer-events-none disabled:opacity-50",
+    "[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
+  ].join(" "),
   {
     defaultVariants: {
       size: "default",
@@ -22,12 +39,17 @@ const buttonVariants = cva(
         xs: "h-6 gap-1 px-2.5 text-xs has-data-[icon=inline-end]:pr-2 has-data-[icon=inline-start]:pl-2 [&_svg:not([class*='size-'])]:size-3",
       },
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/80",
-        destructive: "bg-destructive/10 hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/20 text-destructive focus-visible:border-destructive/40 dark:hover:bg-destructive/30",
-        ghost: "hover:bg-muted hover:text-foreground dark:hover:bg-muted/50 aria-expanded:bg-muted aria-expanded:text-foreground",
-        link: "text-primary underline-offset-4 hover:underline",
-        outline: "border-border bg-background dark:bg-transparent hover:bg-muted hover:text-foreground dark:hover:bg-input/30 aria-expanded:bg-muted aria-expanded:text-foreground",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_5%)] aria-expanded:bg-secondary aria-expanded:text-secondary-foreground",
+        default: "bg-ink text-surface shadow-none hover:bg-ink/90",
+        destructive:
+          "border-destructive/60 bg-destructive/10 text-destructive hover:bg-destructive/20 aria-invalid:border-destructive",
+        ghost:
+          "border-transparent bg-transparent shadow-none hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
+        link: "border-transparent bg-transparent text-primary shadow-none underline underline-offset-4 hover:underline",
+        outline: "bg-raised hover:bg-muted hover:text-foreground aria-expanded:bg-muted aria-expanded:text-foreground",
+        secondary: "bg-sunken hover:bg-muted hover:text-foreground aria-expanded:bg-sunken aria-expanded:text-foreground",
+        signal: "border-l-[3px] border-l-signal bg-raised hover:bg-muted aria-expanded:bg-muted",
+        display:
+          "border-display-text bg-transparent text-display-text shadow-none hover:bg-display-text/10",
       },
     },
   }
@@ -39,9 +61,11 @@ function Button({
   size = "default",
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // ход есть у всех клавиш, кроме ссылки и клавиши на дисплее — им нечего нажимать
+  const travels = variant !== "link" && variant !== "display";
   return (
     <ButtonPrimitive
-      className={cn(buttonVariants({ className, size, variant }))}
+      className={cn(buttonVariants({ className, size, variant }), travels && TRAVEL)}
       data-slot="button"
       {...props}
     />

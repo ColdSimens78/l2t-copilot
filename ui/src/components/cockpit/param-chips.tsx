@@ -4,8 +4,11 @@
  * регенерация с diff (клик по чипу — команда, а не редактор). Чипы
  * показывают параметры той версии, что на карточке; key и bpm — не чипы:
  * их даёт сессия (правило 4 шины).
+ *
+ * Чип — тактильная клавиша (дизайн-язык §3): caps-гравировка 10 px, рельеф
+ * покоя, ход 2 px; включённый — залит графитом.
  */
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { PartId } from "@/types/contract";
 import { PARTS, type ChipValues } from "@/lib/parts";
 import {
@@ -17,7 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const CHIP =
-  "inline-flex h-6 items-center gap-1 rounded-xl border px-2 text-xs whitespace-nowrap transition-colors disabled:pointer-events-none disabled:opacity-50";
+  "inline-flex h-6 items-center gap-1 rounded-xl border px-2 text-caps leading-none font-semibold tracking-[0.06em] uppercase whitespace-nowrap shadow-[var(--key-rest)] transition-[transform,box-shadow,background-color,color] duration-[90ms] ease-[cubic-bezier(0.3,0,0.2,1)] outline-none focus-visible:ring-2 focus-visible:ring-ring/50 enabled:active:translate-y-[2px] enabled:active:shadow-none disabled:pointer-events-none disabled:opacity-50";
 
 export function ParamChips({
   part,
@@ -40,13 +43,13 @@ export function ParamChips({
           return (
             <DropdownMenu key={chip.key}>
               <DropdownMenuTrigger
-                className={cn(CHIP, "border-border text-card-foreground hover:bg-muted")}
+                className={cn(CHIP, "border-ink bg-raised text-ink hover:bg-muted aria-expanded:bg-muted")}
                 disabled={disabled}
                 title={active?.hint}
               >
-                <span className="text-muted-foreground">{chip.caption}</span>
+                <span className="text-ink-faint">{chip.caption}</span>
                 {active?.label ?? String(current)}
-                <ChevronDown className="size-3 opacity-60" />
+                <ChevronDown className="size-3" />
               </DropdownMenuTrigger>
               <DropdownMenuContent className="min-w-44">
                 {chip.values.map((v) => (
@@ -57,7 +60,10 @@ export function ParamChips({
                     }}
                     title={v.hint}
                   >
-                    <span className="w-3 text-success">{v.value === current ? "✓" : ""}</span>
+                    <Check
+                      aria-hidden
+                      className={cn("size-3.5", v.value === current ? "text-success" : "opacity-0")}
+                    />
                     {v.label}
                   </DropdownMenuItem>
                 ))}
@@ -73,8 +79,8 @@ export function ParamChips({
             className={cn(
               CHIP,
               on
-                ? "border-primary bg-primary/20 text-card-foreground"
-                : "border-border text-muted-foreground hover:bg-muted",
+                ? "border-ink bg-ink text-surface aria-expanded:bg-ink"
+                : "border-ink bg-raised text-ink-soft hover:bg-muted hover:text-ink aria-expanded:bg-muted",
             )}
             disabled={disabled || !usable}
             key={chip.key}
@@ -87,7 +93,7 @@ export function ParamChips({
         );
       })}
       {PARTS[part].fixed ? (
-        <span className="text-muted-foreground px-1 text-xs" title={PARTS[part].fixed.hint}>
+        <span className="text-ink-soft px-1 text-xs" title={PARTS[part].fixed.hint}>
           {PARTS[part].fixed.label}
         </span>
       ) : null}
