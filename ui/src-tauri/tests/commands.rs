@@ -196,3 +196,91 @@ async fn v03_commands_respond_from_tauri_shell() {
     .unwrap_err();
     assert!(err.contains("движок"), "got: {err}");
 }
+
+#[tokio::test]
+async fn v04_session_reads_carry_yesterdays_workspace() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app");
+    // «вчерашний» staging: манифест с решённой версией и запись эталона —
+    // файлы в том виде, в каком их оставило прошлое ядро
+    let staging = std::env::temp_dir().join("l2t-shell-v04-session");
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).expect("staging dir");
+    std::fs::write(
+        staging.join("manifest.json"),
+        serde_json::to_vec_pretty(&vec![json!({
+            "suggestion": {
+                "version": 2,
+                "part": "bass",
+                "notes": [],
+                "rationale": "тест шелла",
+                "confidence": 0.8,
+                "source_tool": "midi-gen.generate_bassline",
+                "params": {"bpm": 90},
+                "status": "generated"
+            },
+            "decision": "accepted",
+            "ts": 1_700_000_000_000_u64
+        })])
+        .expect("manifest json"),
+    )
+    .expect("manifest.json");
+    std::fs::write(
+        staging.join("loop_ref.json"),
+        br#"{"loop_path":"~/music-workspace/loop_am90.wav","ts":1700000000000}"#,
+    )
+    .expect("loop_ref.json");
+    let core =
+        CockpitCore::connect_in(broken("audio-analyzer"), broken("midi-gen"), staging).await;
+    app.manage(Mutex::new(core));
+    let state = app.state::<Mutex<CockpitCore>>();
+
+    // история: снимок версии пришёл целиком, решение — на месте
+    let records: Vec<l2t_core::contract::ManifestRecord> =
+        commands::get_manifest(state.clone()).await.expect("get_manifest");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].suggestion.part, l2t_core::contract::Part::Bass);
+    assert_eq!(records[0].suggestion.version, 2);
+    assert_eq!(
+        records[0].decision,
+        Some(l2t_core::contract::SuggestionStatus::Accepted)
+    );
+
+    // эталон: путь и время записи пережили рестарт
+    let reference = commands::loop_reference(state.clone())
+        .await
+        .expect("loop_reference")
+        .expect("loop_ref.json есть");
+    assert_eq!(reference.loop_path, "~/music-workspace/loop_am90.wav");
+    assert_eq!(reference.ts, 1_700_000_000_000);
+
+    // факт сессии: путь — файл окна; движка не было — сессию ядро не открывало
+    let info = commands::session_info(state.clone()).await.expect("session_info");
+    let file = std::path::Path::new(&info.path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    assert!(file.starts_with("cockpit.scraft"), "got: {}", info.path);
+    assert!(!info.opened, "без движка сессия не открыта");
+}
+
+#[tokio::test]
+async fn v04_session_reads_on_empty_staging_are_honest_empty() {
+    // ни истории, ни эталона — пустой список и None, а не ошибка: панель
+    // показывает пустые состояния
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("mock app");
+    let staging = std::env::temp_dir().join("l2t-shell-v04-empty");
+    let _ = std::fs::remove_dir_all(&staging);
+    let core =
+        CockpitCore::connect_in(broken("audio-analyzer"), broken("midi-gen"), staging).await;
+    app.manage(Mutex::new(core));
+    let state = app.state::<Mutex<CockpitCore>>();
+
+    let records: Vec<l2t_core::contract::ManifestRecord> =
+        commands::get_manifest(state.clone()).await.expect("get_manifest");
+    assert!(records.is_empty());
+    assert!(commands::loop_reference(state.clone()).await.expect("loop_reference").is_none());
+}

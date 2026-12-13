@@ -18,8 +18,8 @@ use l2t_core::contract::{
     AcceptResult, AcceptanceStats, AdoptLoopParams, AdoptResult, AnalyzeLoopInput, ApplyMixInput,
     BusState, EngineState, ExportTrackInput, ExportTrackOutput, GeneratePartParams, HostStatus,
     GetChainsInput, ImportTrackInput, InsertBypassInput, InsertParamInput, InsertParamsInput,
-    InsertPluginInput, InsertRemoveInput, InsertChains, MasterTarget, MixApplyResult,
-    MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
+    InsertPluginInput, InsertRemoveInput, InsertChains, LoopRef, ManifestRecord, MasterTarget,
+    MixApplyResult, MixMuteInput, MixSuggestInput, MixSuggestions, PartVersion,
     RegenerateParams, RunSelfCheckInput, SelfCheckReport, Suggestion, SuggestionUpdated,
     XRayReport,
 };
@@ -322,6 +322,53 @@ pub async fn get_acceptance_stats(
     core: State<'_, Mutex<CockpitCore>>,
 ) -> Result<AcceptanceStats, String> {
     Ok(core.lock().await.get_acceptance_stats())
+}
+
+// v0.4 · рабочая сессия из окна (ui-v04-spec §1): чтения «завтрашнего
+// запуска». Аргументов нет, движка не трогают; формы — готовые типы ядра.
+
+/// История каналов — записи staging/manifest.json целиком: снимок версии
+/// партии и решение по ней. Отсутствующий или битый файл — пустой список
+/// (как в ядре: манифест — лог, повреждение не блокирует интерфейс).
+#[tauri::command]
+pub async fn get_manifest(
+    core: State<'_, Mutex<CockpitCore>>,
+) -> Result<Vec<ManifestRecord>, String> {
+    let dir = core.lock().await.staging_dir().to_path_buf();
+    Ok(l2t_core::staging::staging_read(&dir))
+}
+
+/// Эталон лупа, переживший рестарт (C11): staging/loop_ref.json. Сам X-Ray
+/// в ядре волатилен — окно предлагает «переанализировать» по этому пути.
+/// None — записи нет: интерфейс честно говорит, что эталон не хранится.
+#[tauri::command]
+pub async fn loop_reference(
+    core: State<'_, Mutex<CockpitCore>>,
+) -> Result<Option<LoopRef>, String> {
+    Ok(core.lock().await.loop_reference())
+}
+
+/// Где лежит рабочая сессия окна и что с ней сделал старт ядра — только
+/// факты шелла. `exists` — файл на диске, виден и при спящем движке: отсюда
+/// окно узнаёт «сессия уже опознана» на прогреве. `opened` — ядро держит её
+/// открытой; движок поднят, а opened = false — файл не открылся: автосейма
+/// нет, новый поверх старого не пишется.
+#[derive(Debug, serde::Serialize)]
+pub struct SessionInfo {
+    pub path: String,
+    pub exists: bool,
+    pub opened: bool,
+}
+
+#[tauri::command]
+pub async fn session_info(core: State<'_, Mutex<CockpitCore>>) -> Result<SessionInfo, String> {
+    let path = l2t_core::resolve_session_path(&l2t_core::resolve_soundcraft_workspace());
+    let opened = core.lock().await.session_path().is_some();
+    Ok(SessionInfo {
+        path: path.display().to_string(),
+        exists: path.is_file(),
+        opened,
+    })
 }
 
 /// Импорт своего аудио-файла дорожкой (v0.4, C9): passthrough
@@ -685,7 +732,10 @@ pub fn run() {
             commands::insert_bypass,
             commands::insert_param,
             commands::insert_params,
-            commands::get_chains
+            commands::get_chains,
+            commands::get_manifest,
+            commands::loop_reference,
+            commands::session_info
         ])
         .setup(|app| {
             // Окно — не больше рабочей области экрана: до показа, без скачка размера
