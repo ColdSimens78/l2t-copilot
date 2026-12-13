@@ -11,6 +11,7 @@ import { useCallback, useRef } from "react";
 import { FileAudio } from "lucide-react";
 
 import { adapterMode } from "@/ipc/api";
+import { freshProjectText } from "@/lib/launch";
 import { useCockpit } from "@/store/cockpit";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -20,8 +21,12 @@ const DEMO_LOOP = "~/music-workspace/loop_am90.wav";
 const OUTSIDE_LOOP = "~/Downloads/loop_am90.wav";
 
 export function DropZone() {
-  const { analyzing, xrayError, analyzeLoop, retryAnalyze, dismissXrayError } = useCockpit();
+  const { analyzing, xrayError, analyzeLoop, retryAnalyze, dismissXrayError, sessionInfo, launch } =
+    useCockpit();
   const zoneRef = useRef<HTMLDivElement>(null);
+  // пустой проект называется пустым (ui-v04-spec §1.3): сессия окна уже есть
+  // на диске или родится с первым действием — как ответил шелл
+  const fresh = launch === "fresh" ? freshProjectText(sessionInfo) : null;
 
   const drop = useCallback(
     (file: DroppedFile) => {
@@ -77,6 +82,11 @@ export function DropZone() {
             <p className="text-muted-foreground text-xs">
               Loop X-Ray расскажет: темп, тональность, чего лупу не хватает.
             </p>
+            {fresh ? (
+              <p className="text-muted-foreground/80 text-[11px]" data-launch="fresh">
+                {fresh}
+              </p>
+            ) : null}
             {adapterMode === "mock" ? (
               <div className="flex flex-wrap justify-center gap-2">
                 <Button onClick={() => void analyzeLoop(DEMO_LOOP)} size="sm">

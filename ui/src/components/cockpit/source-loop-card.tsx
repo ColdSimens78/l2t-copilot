@@ -7,12 +7,16 @@ import { useCallback, useRef } from "react";
 import { Lock } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { fmt } from "@/lib/format";
+import { basenameOf } from "@/lib/launch";
 import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-drop";
 import { cn } from "@/lib/utils";
 
 export function SourceLoopCard() {
-  const { loopFile, xray, analyzing, analyzeLoop } = useCockpit();
+  const { loopFile, xray, analyzing, analyzeLoop, loopReference } = useCockpit();
   const ref = useRef<HTMLElement>(null);
+  // эталон пережил рестарт (loop_ref.json), а X-Ray — нет: карточка не говорит
+  // «лупа нет» о лупе, который в проекте есть
+  const referenceName = loopReference ? basenameOf(loopReference.loop_path) : null;
 
   const onDrop = useCallback(
     (file: DroppedFile) => {
@@ -52,7 +56,15 @@ export function SourceLoopCard() {
         </>
       ) : (
         <p className="text-muted-foreground mt-1 text-xs leading-snug">
-          {analyzing ? "Слушаю луп…" : "Лупа ещё нет — перетащи WAV/FLAC, появится X-Ray"}
+          {analyzing
+            ? "Слушаю луп…"
+            : referenceName
+              ? <>
+                  Эталон прошлого запуска:{" "}
+                  <span className="text-card-foreground font-mono break-all">{referenceName}</span>{" "}
+                  — X-Ray пересоберётся по «переанализировать» в Миксе или Self-Check
+                </>
+              : "Лупа ещё нет — перетащи WAV/FLAC, появится X-Ray"}
         </p>
       )}
     </section>

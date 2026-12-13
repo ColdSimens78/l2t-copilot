@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 const SHOW_DELAY_MS = 600;
 
 export function EngineOverlay() {
-  const { hostStatus, engineOverlay, setEngineOverlay, refreshBusState } = useCockpit();
+  const { hostStatus, engineOverlay, setEngineOverlay, refreshBusState, warmingQuiet } = useCockpit();
   const wake = useApi().wakeEngine;
   const notUp = hostStatus !== "up";
   const waking = hostStatus === "waking";
@@ -50,7 +50,10 @@ export function EngineOverlay() {
     return () => window.clearTimeout(timer);
   }, [notUp]);
 
-  const open = notUp && (engineOverlay || (shown && !dismissed));
+  // стартовый прогрев с опознанной сессией (ui-v04-spec §1.3): окно показывает
+  // восстановление, оверлей не всплывает сам — но только пока прогрев не
+  // затянулся; точка движка в TopBar открывает его и раньше
+  const open = notUp && (engineOverlay || (shown && !dismissed && !warmingQuiet));
 
   // «отмена» держится, пока движок не поднимется: авто-показ не вернёт оверлей
   const close = useCallback(() => {

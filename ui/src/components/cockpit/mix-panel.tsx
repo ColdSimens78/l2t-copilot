@@ -14,14 +14,19 @@ import { useCockpit } from "@/store/cockpit";
 import { PARTS } from "@/lib/parts";
 import { fmt, signed } from "@/lib/format";
 import { useDelayed } from "@/lib/use-delayed";
+import { VOLATILE } from "@/lib/launch";
 import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-drop";
 import { acceptedTrackIndex } from "@/lib/playlist";
 import { Button } from "@/components/ui/button";
 import { Confidence } from "@/components/cockpit/confidence";
 import { PanelSkeleton } from "@/components/cockpit/panel-skeleton";
+import { ReferenceLine } from "@/components/cockpit/reference-line";
 import { cn } from "@/lib/utils";
 
 const AUDIO_FILE = /\.(wav|flac|aiff?|aif|mp3|ogg)$/i;
+/** [▲ Переанализ] после рестарта без bounce: оба источника пути пусты, пока не сделан рендер. */
+const RESTORED_ANALYZE_HINT =
+  "Нужен bounce: «Bounce и проверить» в Self-Check — или перетащи WAV сюда";
 /** Подписи типов карточек — словарь §2 спеки (mute_check — v0.4, по сессии). */
 const KIND_LABEL: Record<MixProposal["kind"], string> = {
   gain_balance: "громкость",
@@ -66,6 +71,7 @@ export function MixPanel() {
     requestCheckTab,
     pushToast,
     channels,
+    launch,
   } = useCockpit();
   const zoneRef = useRef<HTMLElement>(null);
 
@@ -107,6 +113,9 @@ export function MixPanel() {
   // палитра точек сводки: имя дорожки → канал принятой партии
   const palette = useMemo(() => acceptedTrackIndex(channels), [channels]);
   const snapshotUp = mixSnapshot?.engine === "up";
+  // после рестарта предложений нет, и это не «ещё не спрашивали»: сводка на
+  // месте, карточки волатильны — панель говорит об этом прямо (ui-v04 §1.4)
+  const restored = launch === "resumed";
 
   const analyze = () => {
     if (!bouncePath) {
@@ -164,6 +173,8 @@ export function MixPanel() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+        {/* Эталон — строкой, пока X-Ray в окне нет: после рестарта его видно только отсюда */}
+        <ReferenceLine lost={restored ? VOLATILE.referenceLost : null} />
         {/* СВОДКА МИКСА — только цифры из snapshot, ручки в SoundCraft */}
         {mixSnapshot && mixSnapshot.tracks.length > 0 ? (
           <section aria-label="Сводка микса" className="rounded-xl border p-2">
@@ -223,21 +234,31 @@ export function MixPanel() {
         ) : null}
 
         {mixSuggestions === null ? (
-          // empty: предложений ещё не запрашивали
-          <Centered>
+          // empty: предложений ещё не запрашивали — или они не пережили рестарт
+          <Centered data-mix={restored ? "volatile" : "empty"}>
             <p className="text-card-foreground text-sm leading-snug">
-              Пришли bounce — ИИ измерит баланс и предложит 2–3 конкретных движения ручек.
-              Ручки останутся в SoundCraft: применяем только по кнопке.
+              {restored
+                ? VOLATILE.mix
+                : "Пришли bounce — ИИ измерит баланс и предложит 2–3 конкретных движения ручек. Ручки останутся в SoundCraft: применяем только по кнопке."}
             </p>
-            <span
-              className="inline-flex"
-              title={selfCheckPath ? undefined : "Self-Check ещё не проверял файл рендера"}
-            >
-              <Button disabled={!selfCheckPath} onClick={() => void mixSuggest(selfCheckPath!)} size="sm">
-                Взять bounce из Self-Check
-                <ArrowRight />
-              </Button>
-            </span>
+            {restored ? (
+              <span className="inline-flex" title={bouncePath ? "bounce → анализ → сверка с snapshot" : RESTORED_ANALYZE_HINT}>
+                <Button aria-label="Переанализировать микс" disabled={!bouncePath} onClick={analyze} size="sm" variant="outline">
+                  <RefreshCw />
+                  ▲ Переанализ
+                </Button>
+              </span>
+            ) : (
+              <span
+                className="inline-flex"
+                title={selfCheckPath ? undefined : "Self-Check ещё не проверял файл рендера"}
+              >
+                <Button disabled={!selfCheckPath} onClick={() => void mixSuggest(selfCheckPath!)} size="sm">
+                  Взять bounce из Self-Check
+                  <ArrowRight />
+                </Button>
+              </span>
+            )}
             <p className="text-muted-foreground text-xs">или перетащи WAV сюда</p>
           </Centered>
         ) : visibleCards.length === 0 && mixApplied.length === 0 ? (
@@ -370,9 +391,9 @@ export function MixPanel() {
   );
 }
 
-function Centered({ children }: { children: ReactNode }) {
+function Centered({ children, ...rest }: { children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center" {...rest}>
       {children}
     </div>
   );

@@ -78,9 +78,12 @@ export function AcceptancePanel() {
   }
   const { total, accepted, rate } = acceptanceStats;
 
+  // «эта сессия» = решения этого окна: версии, восстановленные из manifest
+  // после рестарта (restored), здесь не считаются — вчерашние решения видны
+  // цифрой манифеста выше
   const local = PART_ORDER.map((part: PartId) => ({
     part,
-    versions: channels[part].versions,
+    versions: channels[part].versions.filter((v) => !v.restored),
   })).filter((row) => row.versions.length > 0);
   const localDecided = local.reduce(
     (sum, row) => sum + row.versions.filter((v) => v.decision !== undefined).length,

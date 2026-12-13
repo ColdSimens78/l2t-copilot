@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { describeContext, stripKeyMarker } from "@/lib/parts";
+import { VOLATILE, basenameOf } from "@/lib/launch";
 import {
   LOW_CONFIDENCE,
   adoptState,
@@ -28,6 +29,7 @@ import { BandBars } from "@/components/cockpit/band-bars";
 import { Confidence } from "@/components/cockpit/confidence";
 import { Segmented } from "@/components/cockpit/segmented";
 import { PanelSkeleton } from "@/components/cockpit/panel-skeleton";
+import { ReferenceLine } from "@/components/cockpit/reference-line";
 import { cn } from "@/lib/utils";
 
 /** Плотность событий выше этой считает «плотным» ритмом и упирается в край шкалы. */
@@ -69,6 +71,8 @@ export function XRayPanel() {
     retryAnalyze,
     dismissXrayError,
     requestRackFocus,
+    loopReference,
+    launch,
   } = useCockpit();
 
   // правило 1 шины: файл вне песочницы — C5, копия в workspace
@@ -95,15 +99,22 @@ export function XRayPanel() {
   if (analyzing && !xray) return <PanelSkeleton label="Слушаю луп" rows={XRAY_ROWS} />;
   if (!xray) {
     // отчёта нет — в центре стоит зона броска, и ошибку с кнопками показывает она;
-    // полоса выше нужна только когда отчёт на экране и зоны в центре нет
+    // полоса выше нужна только когда отчёт на экране и зоны в центре нет.
+    // После рестарта отчёт потерян, а эталон мог пережить его одним путём
+    // (ui-v04-spec §1.4): «лупа ещё нет» о таком проекте — неправда
+    const reference = loopReference ? basenameOf(loopReference.loop_path) : null;
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-          <p className="text-card-foreground text-sm">Лупа ещё нет</p>
-          <p className="text-muted-foreground text-xs leading-snug">
-            Перетащи WAV/FLAC в центр окна — здесь появится разбор: темп, тональность,
-            громкость и спектр.
+          <p className="text-card-foreground text-sm">
+            {reference ? "X-Ray этого запуска ещё нет" : "Лупа ещё нет"}
           </p>
+          <p className="text-muted-foreground text-xs leading-snug">
+            {reference
+              ? "Отчёт не переживает перезапуск окна: эталон помнит только путь к лупу."
+              : "Перетащи WAV/FLAC в центр окна — здесь появится разбор: темп, тональность, громкость и спектр."}
+          </p>
+          <ReferenceLine lost={launch === "resumed" ? VOLATILE.referenceLost : null} />
           {xrayError ? (
             <p className="text-muted-foreground text-xs leading-snug">
               Прошлая попытка не удалась — ошибка и кнопки в центре окна.

@@ -14,14 +14,65 @@ import { BusInspector } from "@/components/cockpit/bus-inspector";
 import { EngineOverlay } from "@/components/cockpit/engine-overlay";
 import { DropZone } from "@/screens/s1-drop-zone";
 import { CenterStage } from "@/screens/center-stage";
+import { useDelayed } from "@/lib/use-delayed";
+import { cn } from "@/lib/utils";
 
-/** Центр: до Loop X-Ray — drop-зона лупа (S1), после — тумблер Слои / Playlist (S4/S5). */
+/**
+ * Прогрев дольше мгновения: в окне up приходит за десятки мс, и приглушение
+ * каркаса не должно мигнуть на каждом старте — та же отсрочка, что у S0.
+ */
+const WARMING_SHOW_MS = 600;
+
+/**
+ * Центр: без проекта — drop-зона лупа (S1), с проектом — тумблер Слои /
+ * Playlist (S4/S5). Проект — это Loop X-Ray, дорожки сессии или история
+ * партий из manifest: вчерашний проект виден и до нового разбора лупа.
+ * Ошибка анализа и в таком проекте показывается зоной броска — у неё
+ * кнопки повтора.
+ */
 function Center() {
-  const { xray } = useCockpit();
+  const { xray, xrayError, hasProject } = useCockpit();
   return (
     <main className="bg-card flex min-h-0 flex-col rounded-2xl border">
-      {xray ? <CenterStage /> : <DropZone />}
+      {xray || (!xrayError && hasProject) ? <CenterStage /> : <DropZone />}
     </main>
+  );
+}
+
+function Shell() {
+  // стартовый прогрев с опознанной сессией: каркас виден приглушённо,
+  // восстановление — строкой, а не блокером (ui-v04-spec §1.3)
+  const { warming } = useCockpit();
+  const restoring = useDelayed(warming, WARMING_SHOW_MS);
+  return (
+    <div className="bg-background text-foreground flex h-svh flex-col gap-2 p-3">
+      <TopBar />
+      <div
+        aria-busy={restoring || undefined}
+        className={cn(
+          "relative grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] gap-2 transition-opacity",
+          restoring && "opacity-60",
+        )}
+      >
+        <ChannelRack />
+        <Center />
+        <AiPanel />
+        {/* S7: drawer поверх правой зоны, пока открыт */}
+        <BusInspector />
+        {restoring ? (
+          <p
+            className="bg-popover text-popover-foreground pointer-events-none absolute top-14 left-1/2 z-20 -translate-x-1/2 rounded-lg border px-3 py-1.5 text-xs shadow-lg"
+            role="status"
+          >
+            Восстанавливаю вчерашний проект — движок прогревается…
+          </p>
+        ) : null}
+      </div>
+      <AiDock />
+      <ToastHost />
+      {/* S0: оверлей, пока движок не поднялся */}
+      <EngineOverlay />
+    </div>
   );
 }
 
@@ -29,20 +80,7 @@ function App() {
   return (
     <ApiContext.Provider value={currentAdapter}>
       <CockpitProvider>
-        <div className="bg-background text-foreground flex h-svh flex-col gap-2 p-3">
-          <TopBar />
-          <div className="relative grid min-h-0 flex-1 grid-cols-[300px_minmax(0,1fr)_320px] gap-2">
-            <ChannelRack />
-            <Center />
-            <AiPanel />
-            {/* S7: drawer поверх правой зоны, пока открыт */}
-            <BusInspector />
-          </div>
-          <AiDock />
-          <ToastHost />
-          {/* S0: оверлей, пока движок не поднялся */}
-          <EngineOverlay />
-        </div>
+        <Shell />
       </CockpitProvider>
     </ApiContext.Provider>
   );

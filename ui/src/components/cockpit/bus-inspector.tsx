@@ -11,6 +11,7 @@ import type { BusLogEvent } from "@/types/contract";
 import { useCockpit } from "@/store/cockpit";
 import { Button } from "@/components/ui/button";
 import { fmt } from "@/lib/format";
+import { VOLATILE } from "@/lib/launch";
 import { cn } from "@/lib/utils";
 
 type StatusFilter = BusLogEvent["status"] | "all";
@@ -30,7 +31,10 @@ const CHIP =
   "rounded-full border px-2 font-mono text-[11px] leading-5 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50";
 
 export function BusInspector() {
-  const { busLog, drawerOpen, setDrawerOpen } = useCockpit();
+  const { busLog, drawerOpen, setDrawerOpen, launch } = useCockpit();
+  // журнал волатилен (ui-v04-spec §1.4): после рестарта он пуст, и это не
+  // «вызовов не было» — прошлая история осталась в движке, здесь её не рисуем
+  const restored = launch === "resumed";
   const [status, setStatus] = useState<StatusFilter>("all");
   const [tool, setTool] = useState("all");
   const tools = useMemo(() => [...new Set(busLog.map((event) => event.tool))], [busLog]);
@@ -113,9 +117,19 @@ export function BusInspector() {
       <div className="min-h-0 flex-1 overflow-y-auto">
         {busLog.length === 0 ? (
           <p className="text-muted-foreground px-1 py-6 text-center text-xs leading-snug">
-            Вызовов ещё не было.
-            <br />
-            Строки появятся после первой команды — анализа, генерации или экспорта.
+            {restored ? (
+              <>
+                {VOLATILE.logEmpty}
+                <br />
+                {VOLATILE.logPast}
+              </>
+            ) : (
+              <>
+                Вызовов ещё не было.
+                <br />
+                Строки появятся после первой команды — анализа, генерации или экспорта.
+              </>
+            )}
           </p>
         ) : rows.length === 0 ? (
           <p className="text-muted-foreground px-1 py-6 text-center text-xs">Под фильтр ничего не попало</p>
@@ -145,6 +159,10 @@ export function BusInspector() {
           </ul>
         )}
       </div>
+
+      {restored ? (
+        <p className="text-muted-foreground px-1 text-[10px] leading-snug">{VOLATILE.logCaption}</p>
+      ) : null}
 
       {/* состав v0 — только лог: чат отложен до автопилота (этап 4) */}
       <input

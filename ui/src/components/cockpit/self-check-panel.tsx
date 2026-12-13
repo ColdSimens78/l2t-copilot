@@ -15,6 +15,7 @@ import { useCockpit } from "@/store/cockpit";
 import { PARTS, PART_ORDER } from "@/lib/parts";
 import { resolveDropPath, useFileDrop, type DroppedFile } from "@/lib/use-file-drop";
 import { useDelayed } from "@/lib/use-delayed";
+import { VOLATILE } from "@/lib/launch";
 import { LIGHTS, LIGHT_LABEL } from "@/lib/lights";
 import {
   TARGET_TOLERANCE_LU,
@@ -33,6 +34,7 @@ import { Button } from "@/components/ui/button";
 import { BandDeltaBars } from "@/components/cockpit/band-bars";
 import { LightDot, LightIcon } from "@/components/cockpit/light";
 import { PanelSkeleton } from "@/components/cockpit/panel-skeleton";
+import { ReferenceLine } from "@/components/cockpit/reference-line";
 import { Segmented } from "@/components/cockpit/segmented";
 import { cn } from "@/lib/utils";
 
@@ -95,6 +97,7 @@ export function SelfCheckPanel() {
     setAiTab,
     requestRackFocus,
     pushToast,
+    launch,
   } = useCockpit();
   const [target, setTarget] = useState<MasterTarget>("none");
   const zoneRef = useRef<HTMLElement>(null);
@@ -358,9 +361,16 @@ export function SelfCheckPanel() {
               рендера — или сделай его кнопкой ниже.
             </p>
             {!xray ? (
-              <p className="text-warning text-[11px] leading-snug">
-                Эталона нет: сначала разбери луп в Loop X-Ray
-              </p>
+              // эталона в окне нет: либо он пережил рестарт одним путём
+              // (ui-v04 §1.4), либо его не было — либо он не сохранился
+              <ReferenceLine
+                className="text-warning justify-center"
+                lost={
+                  launch === "resumed"
+                    ? VOLATILE.referenceLost
+                    : "Эталона нет: сначала разбери луп в Loop X-Ray"
+                }
+              />
             ) : null}
           </div>
         )}

@@ -1,9 +1,9 @@
 /**
  * TopBar (спека §4): точка engine (up зелёная / waking пульс / down красная;
  * пока движок не поднялся — кнопка, открывающая S0; когда он поднят — просто
- * индикатор), сессия (C6 session_name), BPM + key из get_bus_state (null при
- * спящем движке — примечание 6 контракта), транспорт — read-only с подсказкой
- * (T1: хост — движок).
+ * индикатор), сессия (C6 session_name; с v0.4 — файл рабочей сессии окна),
+ * BPM + key из get_bus_state (null при спящем движке — примечание 6
+ * контракта), транспорт — read-only с подсказкой (T1: хост — движок).
  */
 import { useState } from "react";
 import { Pause, Play, Square } from "lucide-react";
@@ -11,6 +11,7 @@ import { Pause, Play, Square } from "lucide-react";
 import type { BusState } from "@/types/contract";
 import { adapterMode } from "@/ipc/api";
 import { stripKeyMarker } from "@/lib/parts";
+import { basenameOf } from "@/lib/launch";
 import { useCockpit } from "@/store/cockpit";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,11 +37,20 @@ function EngineDot() {
 }
 
 export function TopBar() {
-  const { hostStatus, busState, setDrawerOpen, drawerOpen, setEngineOverlay } = useCockpit();
+  const { hostStatus, busState, setDrawerOpen, drawerOpen, setEngineOverlay, sessionInfo } =
+    useCockpit();
   const [transportHint, setTransportHint] = useState(false);
 
   const engineLabel = engineLabelOf(hostStatus);
-  const session = busState?.session_name;
+  // сессия окна — её файл (ui-v04-spec §1.2): он опознаваем и на прогреве, и
+  // когда не открылся; имени сессии движка доверяем, когда файла в факте нет
+  const session = sessionInfo?.exists
+    ? basenameOf(sessionInfo.path)
+    : (busState?.session_name ?? null);
+  const sessionTitle =
+    sessionInfo?.exists && !sessionInfo.opened
+      ? `${sessionInfo.path} — не открылся: работа без автосейва`
+      : (sessionInfo?.path ?? busState?.session_name ?? undefined);
   const tempo = busState?.tempo != null ? `${Math.round(busState.tempo)} BPM` : "— BPM";
   const key = busState?.key_marker ? stripKeyMarker(busState.key_marker) : "—";
 
@@ -61,7 +71,7 @@ export function TopBar() {
           <EngineDot />
         </button>
       )}
-      <span className="text-muted-foreground max-w-40 truncate font-mono text-xs" title={session ?? undefined}>
+      <span className="text-muted-foreground max-w-40 truncate font-mono text-xs" title={sessionTitle}>
         {session ? `сессия: ${session}` : "сессия: —"}
       </span>
       <span className="text-card-foreground font-mono text-xs">
