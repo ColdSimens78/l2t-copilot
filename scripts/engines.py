@@ -240,8 +240,6 @@ def assemble(lock: dict, lock_path: Path, cache: Path, dest: Path, force: bool) 
     runtime = dest / lock["python"]["into"]
     _prune(runtime, PYTHON_PRUNE)
     site_packages = runtime / "Lib" / "site-packages"
-    for stale in site_packages.glob("pip*"):
-        _prune(site_packages, [stale.name])
     if windows:
         requirements = cache / "requirements.txt"
         lines = [f"{wheel_name(entry['file'])}=={entry['file'].split('-')[1]} "
@@ -256,6 +254,9 @@ def assemble(lock: dict, lock_path: Path, cache: Path, dest: Path, force: bool) 
         print(f"  импорт ok: {PYTHON_IMPORTS}")
     else:
         print("  ВНИМАНИЕ: это не Windows — колёса не установлены; каталог для осмотра, не для сборки")
+    # pip больше не нужен: колёса стоят, ставить в рантайм ничего нельзя
+    for stale in site_packages.glob("pip*"):
+        _prune(site_packages, [stale.name])
 
     for package in ("core", "mcp_servers"):
         shutil.copytree(REPO / "src" / package, dest / "l2t-src" / package,
