@@ -121,7 +121,8 @@ mod tests {
     const SPECTRAL: &str = "Spectral Analysis: /tmp/sine.wav\nDuration: 0.46 sec\n\nCentroid (brightness):     avg 446 Hz — dark/warm\n\nFrequency Band Energy:\n  sub_bass (20–60 Hz): 0.000005\n  bass (60–250 Hz): 0.000018\n  low_mid (250–500 Hz): 0.033792\n  mid (500–2000 Hz): 0.000256\n\nSpectral Contrast (peak–valley):\n  sub_bass (20–60 Hz): 1.3 dB\n\n── Dynamic Range ──\nPeak:            -4.71 dBFS\nCrest factor:    16.2 dB — very dynamic\n\n── Loudness (EBU R128) ──\nIntegrated:      -9.5 LUFS\nTrue peak:       -8.7 dBTP\nLoudness range:  0.0 LU\n";
     const HARMONIC: &str = "Harmonic Analysis: /tmp/sine.wav\n\nEstimated Key: A minor (confidence: 0.682)\n\nPitch Class Distribution:\n   1. A  1.000";
     const RHYTHM: &str = "Rhythm Analysis: /tmp/sine.wav\n\nEstimated Tempo: 120.0 BPM (confidence: 0.000)\nDetected Beats: 1\n\nFirst 1 beats: 0.05s";
-    const INFO: &str = "File: /tmp/sine.wav\nSample rate: 44100 Hz\nSamples: 22050\nDuration: 0.50 seconds";
+    const INFO: &str =
+        "File: /tmp/sine.wav\nSample rate: 44100 Hz\nSamples: 22050\nDuration: 0.50 seconds";
 
     #[test]
     fn parses_live_dump_fragments() {

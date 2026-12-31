@@ -15,17 +15,17 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::bus::{BusServer, DEFAULT_CALL_TIMEOUT};
-use crate::config::{resolve_audio_analyzer, resolve_midi_gen, ServerConfig};
+use crate::config::{ServerConfig, resolve_audio_analyzer, resolve_midi_gen};
 use crate::contract::{
-    AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState, ExportTrackOutput,
-    LoudnessSource, MasterSubject, MasteringApplied, MasteringReport, MasteringVerdict,
-    MasterTarget, ProposalGrade, InsertChains, InsertSlot, MixApplied, MixApplyResult, MixCurrent,
+    APPLE_LUFS, AcceptResult, AdoptResult, BusLog, BusLogStatus, BusState, EngineState,
+    ExportTrackOutput, InsertChains, InsertSlot, LoudnessSource, MasterSubject, MasterTarget,
+    MasteringApplied, MasteringReport, MasteringVerdict, MixApplied, MixApplyResult, MixCurrent,
     MixFailed, MixMetrics, MixProposal, MixProposalKind, MixProposed, MixSource, MixSuggestions,
-    MixSummary, MixTarget, Part, SelfCheckReport, Suggestion, SuggestionStatus, XRayReport,
-    APPLE_LUFS, ON_TARGET_LU, SILENCE_LUFS, SPOTIFY_LUFS,
+    MixSummary, MixTarget, ON_TARGET_LU, Part, ProposalGrade, SILENCE_LUFS, SPOTIFY_LUFS,
+    SelfCheckReport, Suggestion, SuggestionStatus, XRayReport,
 };
 use crate::error::{CoreError, CoreResult};
 use crate::notes;
@@ -71,7 +71,10 @@ impl CockpitCore {
         )
         .await;
         if crate::config::resolve_soundcraft().command.is_file() {
-            if let Err(e) = core.attach_engine(crate::config::resolve_soundcraft()).await {
+            if let Err(e) = core
+                .attach_engine(crate::config::resolve_soundcraft())
+                .await
+            {
                 eprintln!("[engine] не поднялся: {e}");
             } else {
                 let session = crate::config::resolve_session_path(&ws);
@@ -147,9 +150,7 @@ impl CockpitCore {
     /// Self-Check и прочие измерения баунса обязаны эталон не подменять,
     /// иначе второй Self-Check сравнивает баунс с предыдущим баунсом).
     pub async fn analyze_report(&mut self, path: &Path, command: &str) -> CoreResult<XRayReport> {
-        let rhythm = self
-            .analyzer_text(path, "rhythm_analysis", command)
-            .await?;
+        let rhythm = self.analyzer_text(path, "rhythm_analysis", command).await?;
         let info = self.analyzer_text(path, "audio_info", command).await?;
         let spectral = self
             .analyzer_text(path, "spectral_features", command)
@@ -205,7 +206,12 @@ impl CockpitCore {
     /// имени `Key: <тональность>` (kind движок нормализует в "Marker",
     /// конвенция — в имени; факт спайка). Вызывается ДО generate/accept:
     /// клипы считаются по текущей темп-карте сессии.
-    pub async fn adopt_loop(&mut self, bpm: f64, key: &str, source: &str) -> CoreResult<AdoptResult> {
+    pub async fn adopt_loop(
+        &mut self,
+        bpm: f64,
+        key: &str,
+        source: &str,
+    ) -> CoreResult<AdoptResult> {
         if !(20.0..=300.0).contains(&bpm) {
             return Err(CoreError::Tool {
                 tool: "event.tempo".into(),
@@ -221,7 +227,10 @@ impl CockpitCore {
 
         let (ms, _) = call_logged(
             &mut self.bus_log,
-            self.engine.as_ref().ok_or_else(|| CoreError::Tool { tool: "daw".into(), message: NOT_UP.into() })?,
+            self.engine.as_ref().ok_or_else(|| CoreError::Tool {
+                tool: "daw".into(),
+                message: NOT_UP.into(),
+            })?,
             "execute",
             "adopt_loop",
             json!({"command": "event.tempo", "params": {"bpm": bpm}}),
@@ -232,14 +241,20 @@ impl CockpitCore {
         // повторный adopt не копит дубли: старые key-маркеры стираем
         delete_stale_key_markers(
             &mut self.bus_log,
-            self.engine.as_ref().ok_or_else(|| CoreError::Tool { tool: "daw".into(), message: NOT_UP.into() })?,
+            self.engine.as_ref().ok_or_else(|| CoreError::Tool {
+                tool: "daw".into(),
+                message: NOT_UP.into(),
+            })?,
             &marker,
             self.call_timeout,
         )
         .await;
         let (_, marker_res) = call_logged(
             &mut self.bus_log,
-            self.engine.as_ref().ok_or_else(|| CoreError::Tool { tool: "daw".into(), message: NOT_UP.into() })?,
+            self.engine.as_ref().ok_or_else(|| CoreError::Tool {
+                tool: "daw".into(),
+                message: NOT_UP.into(),
+            })?,
             "execute",
             "adopt_loop",
             json!({"command": "markers.add",
@@ -315,10 +330,8 @@ impl CockpitCore {
     /// стейджинга (staging/<part>_v<N>.mid), независимо от params.
     pub async fn generate_part(&mut self, tool: Part, params: Value) -> CoreResult<Suggestion> {
         let version = self.suggestions.get(&tool).map_or(1, |s| s.version + 1);
-        let mut eff: Map<String, Value> = params
-            .as_object()
-            .cloned()
-            .ok_or_else(|| CoreError::Tool {
+        let mut eff: Map<String, Value> =
+            params.as_object().cloned().ok_or_else(|| CoreError::Tool {
                 tool: tool.mcp_tool().into(),
                 message: "params должен быть JSON-объектом".into(),
             })?;
@@ -328,10 +341,15 @@ impl CockpitCore {
         if let Some(bpm) = eff.get("bpm").and_then(Value::as_f64) {
             eff.insert("bpm".into(), json!(bpm.round() as i64));
         }
-        let file = self.staging_dir.join(format!("{}_v{version}.mid", part_str(tool)));
+        let file = self
+            .staging_dir
+            .join(format!("{}_v{version}.mid", part_str(tool)));
         eff.insert("output_path".into(), json!(file.display().to_string()));
 
-        let server = self.midi_gen.as_ref().ok_or_else(|| unavailable("midi-gen"))?;
+        let server = self
+            .midi_gen
+            .as_ref()
+            .ok_or_else(|| unavailable("midi-gen"))?;
         let (_, res) = call_logged(
             &mut self.bus_log,
             server,
@@ -371,10 +389,14 @@ impl CockpitCore {
     /// `params_diff` накладывается на params предыдущей версии (§7.1
     /// proposal: регенерация = тот же вызов с другими params).
     pub async fn regenerate(&mut self, part: Part, params_diff: Value) -> CoreResult<Suggestion> {
-        let last = self.suggestions.get(&part).cloned().ok_or_else(|| CoreError::Tool {
-            tool: part.mcp_tool().into(),
-            message: "нет предыдущей версии — сначала generate_part".into(),
-        })?;
+        let last = self
+            .suggestions
+            .get(&part)
+            .cloned()
+            .ok_or_else(|| CoreError::Tool {
+                tool: part.mcp_tool().into(),
+                message: "нет предыдущей версии — сначала generate_part".into(),
+            })?;
         let mut merged = last.params.as_object().cloned().unwrap_or_default();
         if let Some(diff) = params_diff.as_object() {
             for (k, v) in diff {
@@ -415,7 +437,9 @@ impl CockpitCore {
                 ),
             });
         }
-        let mid = self.staging_dir.join(format!("{}_v{version}.mid", part_str(part)));
+        let mid = self
+            .staging_dir
+            .join(format!("{}_v{version}.mid", part_str(part)));
         if !mid.is_file() {
             return Err(CoreError::Tool {
                 tool: "daw.import_midi".into(),
@@ -457,22 +481,37 @@ impl CockpitCore {
             .map(|tracks| {
                 tracks
                     .iter()
-                    .filter(|t| t.get("id").and_then(Value::as_u64).map(|id| ids.contains(&id)).unwrap_or(false))
+                    .filter(|t| {
+                        t.get("id")
+                            .and_then(Value::as_u64)
+                            .map(|id| ids.contains(&id))
+                            .unwrap_or(false)
+                    })
                     .filter_map(|t| t.get("name").and_then(Value::as_str).map(str::to_string))
                     .collect()
             })
             .unwrap_or_default();
 
         self.suggestions.get_mut(&part).unwrap().status = SuggestionStatus::Accepted;
-        staging::staging_log_decision(&self.staging_dir, part, version, SuggestionStatus::Accepted)?;
-        println!("[accept] {part:?} v{version}: {} мс, треки {names:?}", ms.as_millis());
+        staging::staging_log_decision(
+            &self.staging_dir,
+            part,
+            version,
+            SuggestionStatus::Accepted,
+        )?;
+        println!(
+            "[accept] {part:?} v{version}: {} мс, треки {names:?}",
+            ms.as_millis()
+        );
         // автосейв: партия уже в сессии движка — файл должен это помнить.
         // Best-effort: контрактный ответ (импортировано) уже истинен; неудача
         // сохранения не откатывает его (следующий автосейв догонит).
         if let Err(e) = self.session_save().await {
             eprintln!("[accept] автосейв не удался (партия жива в памяти движка): {e}");
         }
-        Ok(AcceptResult { imported_tracks: names })
+        Ok(AcceptResult {
+            imported_tracks: names,
+        })
     }
 
     /// Контрактная команда: пометить версию отклонённой + запись в manifest
@@ -491,7 +530,12 @@ impl CockpitCore {
             });
         }
         s.status = SuggestionStatus::Rejected;
-        staging::staging_log_decision(&self.staging_dir, part, version, SuggestionStatus::Rejected)?;
+        staging::staging_log_decision(
+            &self.staging_dir,
+            part,
+            version,
+            SuggestionStatus::Rejected,
+        )?;
         Ok(())
     }
 
@@ -535,17 +579,14 @@ impl CockpitCore {
             .and_then(|e| e.get("bpm"))
             .and_then(Value::as_f64);
         // key-маркер — конвенция имени "Key: <тональность>" (adopt_loop)
-        let key_marker = v
-            .get("markers")
-            .and_then(Value::as_array)
-            .and_then(|ms| {
-                ms.iter().rev().find_map(|m| {
-                    m.get("name")
-                        .and_then(Value::as_str)
-                        .filter(|n| n.starts_with("Key: "))
-                        .map(|n| n["Key: ".len()..].trim().to_string())
-                })
-            });
+        let key_marker = v.get("markers").and_then(Value::as_array).and_then(|ms| {
+            ms.iter().rev().find_map(|m| {
+                m.get("name")
+                    .and_then(Value::as_str)
+                    .filter(|n| n.starts_with("Key: "))
+                    .map(|n| n["Key: ".len()..].trim().to_string())
+            })
+        });
         // компактная проекция треков (TS tracks: unknown[]) — с v0.2.2
         // несёт уровни микса для AI Mix Assistant (P-Mix groundwork)
         let tracks: Vec<Value> = v
@@ -651,7 +692,12 @@ impl CockpitCore {
             tempo_match,
             lufs_delta,
             bands_delta: Value::Object(bands_delta),
-            verdict: if key_match && tempo_match { "ok" } else { "fail" }.into(),
+            verdict: if key_match && tempo_match {
+                "ok"
+            } else {
+                "fail"
+            }
+            .into(),
         })
     }
 
@@ -667,9 +713,10 @@ impl CockpitCore {
     /// ВНЕ ipc-контракта: снимок MCP-слотов шины для AI Dock/инспектора.
     pub async fn get_mcp_slots(&self) -> Value {
         let mut servers = Vec::new();
-        for (slot, server) in
-            [("audio-analyzer", &self.audio_analyzer), ("midi-gen", &self.midi_gen)]
-        {
+        for (slot, server) in [
+            ("audio-analyzer", &self.audio_analyzer),
+            ("midi-gen", &self.midi_gen),
+        ] {
             let entry = match server {
                 Some(s) => match s.tool_names().await {
                     Ok(tools) => json!({"slot": slot, "alive": true, "tools": tools}),
@@ -709,25 +756,25 @@ impl CockpitCore {
         let per_part = [Part::Bass, Part::Chords, Part::Drums]
             .into_iter()
             .map(|part| {
-                let total = records
-                    .iter()
-                    .filter(|r| r.suggestion.part == part)
-                    .count() as u64;
+                let total = records.iter().filter(|r| r.suggestion.part == part).count() as u64;
                 let accepted = records
                     .iter()
                     .filter(|r| {
-                        r.suggestion.part == part
-                            && r.decision == Some(SuggestionStatus::Accepted)
+                        r.suggestion.part == part && r.decision == Some(SuggestionStatus::Accepted)
                     })
                     .count() as u64;
                 let rejected = records
                     .iter()
                     .filter(|r| {
-                        r.suggestion.part == part
-                            && r.decision == Some(SuggestionStatus::Rejected)
+                        r.suggestion.part == part && r.decision == Some(SuggestionStatus::Rejected)
                     })
                     .count() as u64;
-                crate::contract::PartStats { part, total, accepted, rejected }
+                crate::contract::PartStats {
+                    part,
+                    total,
+                    accepted,
+                    rejected,
+                }
             })
             .collect();
         crate::contract::AcceptanceStats {
@@ -750,12 +797,14 @@ impl CockpitCore {
     /// Внимание: чужой .mid может нести темп — темп-карта сессии
     /// перезаписывается им (upstream #1702; наши партии чисты).
     pub async fn import_audio(&mut self, path: &Path) -> CoreResult<Value> {
-        self.import_track(path, "file.import_audio", "import_audio").await
+        self.import_track(path, "file.import_audio", "import_audio")
+            .await
     }
 
     /// **Импорт своих MIDI-дорожек** (v0.4, C9) — см. import_audio.
     pub async fn import_mid(&mut self, path: &Path) -> CoreResult<Value> {
-        self.import_track(path, "file.import_midi", "import_mid").await
+        self.import_track(path, "file.import_midi", "import_mid")
+            .await
     }
 
     async fn import_track(
@@ -811,7 +860,10 @@ impl CockpitCore {
                 ),
             });
         }
-        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_plugin"))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| engine_off("insert_plugin"))?;
         let mut plugin_params = json!({"track": track, "plugin": plugin});
         if let Some(slot) = slot {
             plugin_params["slot"] = json!(slot);
@@ -839,7 +891,10 @@ impl CockpitCore {
     /// `mix.insert_remove` (пустой слот — bounded-ошибка движка).
     pub async fn insert_remove(&mut self, track: &str, slot: u8) -> CoreResult<Value> {
         insert_slot_bounded(slot)?;
-        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_remove"))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| engine_off("insert_remove"))?;
         let (_, v) = call_logged(
             &mut self.bus_log,
             engine,
@@ -856,7 +911,10 @@ impl CockpitCore {
     /// **Bypass-тумблер слота** (v0.4.x, C12): A/B-прослушивание вставки.
     pub async fn insert_bypass(&mut self, track: &str, slot: u8, on: bool) -> CoreResult<Value> {
         insert_slot_bounded(slot)?;
-        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_bypass"))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| engine_off("insert_bypass"))?;
         let (_, v) = call_logged(
             &mut self.bus_log,
             engine,
@@ -880,7 +938,10 @@ impl CockpitCore {
         value: f64,
     ) -> CoreResult<Value> {
         insert_slot_bounded(slot)?;
-        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_param"))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| engine_off("insert_param"))?;
         let (_, v) = call_logged(
             &mut self.bus_log,
             engine,
@@ -904,7 +965,10 @@ impl CockpitCore {
     ) -> CoreResult<Value> {
         insert_slot_bounded(slot)?;
         params_numeric("insert_params", params)?;
-        let engine = self.engine.as_ref().ok_or_else(|| engine_off("insert_params"))?;
+        let engine = self
+            .engine
+            .as_ref()
+            .ok_or_else(|| engine_off("insert_params"))?;
         let (_, v) = call_logged(
             &mut self.bus_log,
             engine,
@@ -918,53 +982,54 @@ impl CockpitCore {
         Ok(v)
     }
 
-/// Цепь вставок трека из inspect (внутреннее для get_chains и
-/// occupancy-чека insert_plugin). Движок не жив — bounded.
-    async fn chains_of(
-        &mut self,
-    track: &str,
-    command: &str,
-    ) -> CoreResult<Vec<InsertSlot>> {
-    let engine = self.engine.as_ref().ok_or_else(|| engine_off(command))?;
-    let (_, v) = call_logged(
-        &mut self.bus_log,
-        engine,
-        "inspect_session",
+    /// Цепь вставок трека из inspect (внутреннее для get_chains и
+    /// occupancy-чека insert_plugin). Движок не жив — bounded.
+    async fn chains_of(&mut self, track: &str, command: &str) -> CoreResult<Vec<InsertSlot>> {
+        let engine = self.engine.as_ref().ok_or_else(|| engine_off(command))?;
+        let (_, v) = call_logged(
+            &mut self.bus_log,
+            engine,
+            "inspect_session",
             command,
-        json!({"detail": "full"}),
-        self.call_timeout,
-    )
-    .await?;
-    let t = v
-        .get("tracks")
-        .and_then(Value::as_array)
-        .and_then(|ts| ts.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(track)))
-        .ok_or_else(|| CoreError::Tool {
-            tool: command.into(),
-            message: format!("трек {track:?} не найден в сессии"),
-        })?;
-    Ok(t.get("inserts")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .map(|s| InsertSlot {
-                    slot: s.get("slot").cloned().unwrap_or(Value::Null),
-                    plugin: s.get("plugin").and_then(Value::as_str).unwrap_or("").into(),
-                    bypass: s.get("bypass").and_then(Value::as_bool).unwrap_or(false),
-                    params: s.get("params").cloned().unwrap_or(Value::Null),
-                })
-                .collect()
-        })
-        .unwrap_or_default())
-}
-
+            json!({"detail": "full"}),
+            self.call_timeout,
+        )
+        .await?;
+        let t = v
+            .get("tracks")
+            .and_then(Value::as_array)
+            .and_then(|ts| {
+                ts.iter()
+                    .find(|t| t.get("name").and_then(Value::as_str) == Some(track))
+            })
+            .ok_or_else(|| CoreError::Tool {
+                tool: command.into(),
+                message: format!("трек {track:?} не найден в сессии"),
+            })?;
+        Ok(t.get("inserts")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .map(|s| InsertSlot {
+                        slot: s.get("slot").cloned().unwrap_or(Value::Null),
+                        plugin: s.get("plugin").and_then(Value::as_str).unwrap_or("").into(),
+                        bypass: s.get("bypass").and_then(Value::as_bool).unwrap_or(false),
+                        params: s.get("params").cloned().unwrap_or(Value::Null),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
 
     /// **Цепь вставок трека** (v0.4.x, C12): verbatim-слоты из
     /// `session.inspect {full}` — источник pre-state для UI-журнала
     /// откатов (спека master §2: хранить дословно, урок C3).
     pub async fn get_chains(&mut self, track: &str) -> CoreResult<InsertChains> {
         let slots = self.chains_of(track, "get_chains").await?;
-        Ok(InsertChains { track: track.into(), slots })
+        Ok(InsertChains {
+            track: track.into(),
+            slots,
+        })
     }
 
     /// **Предложения по живой сессии** (v0.4, C10): карточки из
@@ -1016,13 +1081,20 @@ impl CockpitCore {
         .enumerate()
         .map(|(i, s)| MixProposal {
             id: format!("mix-{stamp}-{i}"),
-            target: MixTarget { track_id: s.track_id, track_name: s.track_name },
+            target: MixTarget {
+                track_id: s.track_id,
+                track_name: s.track_name,
+            },
             kind: s.kind,
             current: MixCurrent {
                 volume_db: s.current_volume_db,
                 pan: s.current_pan,
             },
-            proposed: MixProposed { delta_db: s.delta_db, pan: s.pan, plugin_params: None },
+            proposed: MixProposed {
+                delta_db: s.delta_db,
+                pan: s.pan,
+                plugin_params: None,
+            },
             delta_display: s.delta_display,
             rationale: s.rationale,
             metrics: MixMetrics {
@@ -1030,16 +1102,16 @@ impl CockpitCore {
                 band_delta: s.band_delta,
                 true_peak: s.true_peak,
             },
-                confidence: s.confidence,
-                source: "l2t-core: mix_snapshot + analyzer compare".into(),
-                fingerprint: Some(fingerprint.clone()),
-                mode: MixSource::Bounce,
-                grade: s.grade,
-                slot: s.slot,
-                plugin: s.plugin.clone(),
-                subject: s.subject,
-            })
-            .collect();
+            confidence: s.confidence,
+            source: "l2t-core: mix_snapshot + analyzer compare".into(),
+            fingerprint: Some(fingerprint.clone()),
+            mode: MixSource::Bounce,
+            grade: s.grade,
+            slot: s.slot,
+            plugin: s.plugin.clone(),
+            subject: s.subject,
+        })
+        .collect();
         let mut targets = std::collections::BTreeMap::new();
         targets.insert("spotify".into(), round2(SPOTIFY_LUFS - bounce_lufs));
         targets.insert("apple".into(), round2(APPLE_LUFS - bounce_lufs));
@@ -1084,13 +1156,20 @@ impl CockpitCore {
             .enumerate()
             .map(|(i, s)| MixProposal {
                 id: format!("session-{stamp}-{i}"),
-                target: MixTarget { track_id: s.track_id, track_name: s.track_name },
+                target: MixTarget {
+                    track_id: s.track_id,
+                    track_name: s.track_name,
+                },
                 kind: s.kind,
                 current: MixCurrent {
                     volume_db: s.current_volume_db,
                     pan: s.current_pan,
                 },
-                proposed: MixProposed { delta_db: s.delta_db, pan: s.pan, plugin_params: None },
+                proposed: MixProposed {
+                    delta_db: s.delta_db,
+                    pan: s.pan,
+                    plugin_params: None,
+                },
                 delta_display: s.delta_display,
                 rationale: s.rationale,
                 metrics: MixMetrics {
@@ -1160,8 +1239,13 @@ impl CockpitCore {
                 // bounce мастера во временный файл workspace (правило №1),
                 // замер — и файл сразу стираем: карточки несут цифры
                 self.ensure_staging()?;
-                let bounce = self.staging_dir.join(format!("master-bounce-{}.wav", now_ms()));
-                let engine = self.engine.as_ref().ok_or_else(|| engine_off("master_suggest"))?;
+                let bounce = self
+                    .staging_dir
+                    .join(format!("master-bounce-{}.wav", now_ms()));
+                let engine = self
+                    .engine
+                    .as_ref()
+                    .ok_or_else(|| engine_off("master_suggest"))?;
                 let bounced =
                     bounce_to(&mut self.bus_log, engine, &bounce, false, self.call_timeout).await;
                 let measured = match bounced {
@@ -1198,13 +1282,19 @@ impl CockpitCore {
             // луп сам себе цель — дельта нулевая, GAIN честно молчит
             (MasterSubject::LoopTrack, Some(MasterTarget::Loop)) => Some(metrics.lufs),
             (MasterSubject::Master, Some(MasterTarget::Loop)) => Some(
-                self.last_loop_xray.as_ref().map(|x| x.lufs).ok_or_else(|| CoreError::Tool {
-                    tool: "master_suggest".into(),
-                    message: "цель loop: нет эталона лупа — сначала analyze_loop(loop.wav)".into(),
-                })?,
+                self.last_loop_xray
+                    .as_ref()
+                    .map(|x| x.lufs)
+                    .ok_or_else(|| CoreError::Tool {
+                        tool: "master_suggest".into(),
+                        message: "цель loop: нет эталона лупа — сначала analyze_loop(loop.wav)"
+                            .into(),
+                    })?,
             ),
         };
-        let chains = self.chains_of(&subject_track.name, "master_suggest").await?;
+        let chains = self
+            .chains_of(&subject_track.name, "master_suggest")
+            .await?;
         let stamp = now_ms();
         let suggestions = plan_master_cards(
             subject,
@@ -1249,7 +1339,11 @@ impl CockpitCore {
             subject: s.subject,
         })
         .collect();
-        Ok(MixSuggestions { mode: MixSource::Master, summary: None, suggestions })
+        Ok(MixSuggestions {
+            mode: MixSource::Master,
+            summary: None,
+            suggestions,
+        })
     }
 
     /// **Применить предложения** (v0.3, C8): каждое — ровно один mix_*-вызов
@@ -1257,7 +1351,10 @@ impl CockpitCore {
     /// применяются (первый — ссылка на P-Master экспорт); неудача одного
     /// предложения не мешает остальным — честный {applied, failed}.
     pub async fn apply_mix(&mut self, proposals: &[MixProposal]) -> MixApplyResult {
-        let mut out = MixApplyResult { applied: Vec::new(), failed: Vec::new() };
+        let mut out = MixApplyResult {
+            applied: Vec::new(),
+            failed: Vec::new(),
+        };
         // R7 (v0.3.1): защита от устаревания — предложения считались на
         // снимке mix_suggest; если микс менялся после (ручные гейны/mute,
         // импорт), применять их к устаревшей картине нельзя. Живой
@@ -1274,8 +1371,7 @@ impl CockpitCore {
             None
         };
         for p in proposals {
-            if let (Some(expected), Some(actual)) =
-                (p.fingerprint.as_deref(), live_fp.as_deref())
+            if let (Some(expected), Some(actual)) = (p.fingerprint.as_deref(), live_fp.as_deref())
                 && expected != actual
             {
                 out.failed.push(MixFailed {
@@ -1301,16 +1397,17 @@ impl CockpitCore {
                     None => Err(bounded_apply(&p.id, "gain_balance без delta_db")),
                 },
                 MixProposalKind::PanSplit => match p.proposed.pan {
-                    Some(pan) => self
-                        .mix_pan(Some(&[p.target.track_id]), pan)
-                        .await
-                        .map(|result| {
-                            (
-                                "mix.pan".to_string(),
-                                json!({"tracks": [p.target.track_id], "pan": pan}),
-                                result,
-                            )
-                        }),
+                    Some(pan) => {
+                        self.mix_pan(Some(&[p.target.track_id]), pan)
+                            .await
+                            .map(|result| {
+                                (
+                                    "mix.pan".to_string(),
+                                    json!({"tracks": [p.target.track_id], "pan": pan}),
+                                    result,
+                                )
+                            })
+                    }
                     None => Err(bounded_apply(&p.id, "pan_split без pan")),
                 },
                 // Мастер-карточки (спека master §0.2/§2) — ровно одна
@@ -1373,7 +1470,10 @@ impl CockpitCore {
                     params,
                     result,
                 }),
-                Err(e) => out.failed.push(MixFailed { id: p.id.clone(), error: e.to_string() }),
+                Err(e) => out.failed.push(MixFailed {
+                    id: p.id.clone(),
+                    error: e.to_string(),
+                }),
             }
         }
         out
@@ -1434,8 +1534,12 @@ impl CockpitCore {
                         message: format!("db должен быть −144..12, получил {db}"),
                     });
                 }
-                self.mix_command("mix_volume", "mix.volume", mix_gain_params(tracks, "db", db))
-                    .await
+                self.mix_command(
+                    "mix_volume",
+                    "mix.volume",
+                    mix_gain_params(tracks, "db", db),
+                )
+                .await
             }
             (None, Some(delta_db)) => {
                 let delta_db = delta_db.clamp(-Self::MIX_DELTA_DB_LIMIT, Self::MIX_DELTA_DB_LIMIT);
@@ -1511,7 +1615,10 @@ impl CockpitCore {
     /// `save_session`, чтобы файл существовал с первого запуска. Путь
     /// запоминается — автосейв после adopt/accept пишет в него.
     pub async fn session_open_or_create(&mut self, path: &Path) -> CoreResult<Value> {
-        if path.extension().is_none_or(|e| e != "scraft" && e != "scraftz") {
+        if path
+            .extension()
+            .is_none_or(|e| e != "scraft" && e != "scraftz")
+        {
             return Err(CoreError::Tool {
                 tool: "session".into(),
                 message: format!(
@@ -1701,7 +1808,6 @@ impl CockpitCore {
         Ok(output)
     }
 
-
     /// Bounce сессии движком (`file.bounce_mix`) — правило №5: ядро
     /// оркестрирует, не синтезирует. Путь — внутри automation-roots.
     pub async fn bounce_engine(&mut self, path: &Path) -> CoreResult<Value> {
@@ -1788,7 +1894,6 @@ impl CockpitCore {
     }
 }
 
-
 /// Стереть прежние key-маркеры (конвенция «Key: …») перед добавлением
 /// нового: повторный adopt_loop не копит дубли. Ошибки отдельных удалений
 /// не фатальны (маркер мог исчезнуть). Свободная функция: log и engine —
@@ -1800,8 +1905,12 @@ async fn delete_stale_key_markers(
     timeout: Duration,
 ) {
     let Ok((_, insp)) = call_logged(
-        log, engine, "inspect_session", "adopt_loop",
-        json!({"detail": "full"}), timeout,
+        log,
+        engine,
+        "inspect_session",
+        "adopt_loop",
+        json!({"detail": "full"}),
+        timeout,
     )
     .await
     else {
@@ -1822,8 +1931,12 @@ async fn delete_stale_key_markers(
         .unwrap_or_default();
     for id in stale {
         let _ = call_logged(
-            log, engine, "execute", "adopt_loop",
-            json!({"command": "markers.delete", "params": {"id": id}}), timeout,
+            log,
+            engine,
+            "execute",
+            "adopt_loop",
+            json!({"command": "markers.delete", "params": {"id": id}}),
+            timeout,
         )
         .await;
     }
@@ -1962,22 +2075,35 @@ async fn scratch_gain(
 ) -> CoreResult<BounceReport> {
     // частота сессии — из рабочей сессии, чтобы импорт лёг без ресемплинга
     let (_, insp) = call_logged(
-        log, engine, "inspect_session", "export_track",
-        json!({"detail": "summary"}), timeout,
+        log,
+        engine,
+        "inspect_session",
+        "export_track",
+        json!({"detail": "summary"}),
+        timeout,
     )
     .await?;
-    let sample_rate = insp.get("sample_rate").and_then(Value::as_i64).unwrap_or(48_000);
+    let sample_rate = insp
+        .get("sample_rate")
+        .and_then(Value::as_i64)
+        .unwrap_or(48_000);
     let scratch = BusServer::connect(engine_config.clone()).await?;
     let outcome = async {
         let name = format!("l2t-gain-{}", now_ms());
         call_logged(
-            log, &scratch, "new_session", "export_track",
+            log,
+            &scratch,
+            "new_session",
+            "export_track",
             json!({"name": name, "sample_rate": sample_rate, "template": "blank"}),
             timeout,
         )
         .await?;
         let (_, imported) = call_logged(
-            log, &scratch, "import_audio", "export_track",
+            log,
+            &scratch,
+            "import_audio",
+            "export_track",
             json!({"path": src.display().to_string()}),
             timeout,
         )
@@ -1993,7 +2119,10 @@ async fn scratch_gain(
                 message: format!("в ответе import_audio нет трека: {imported}"),
             })?;
         call_logged(
-            log, &scratch, "execute", "export_track",
+            log,
+            &scratch,
+            "execute",
+            "export_track",
             json!({"command": "mix.volume",
                    "params": {"tracks": [track], "delta_db": round2(gain_db)}}),
             timeout,
@@ -2182,9 +2311,7 @@ fn params_numeric(
         if v.as_f64().is_none() {
             return Err(CoreError::Tool {
                 tool: tool.into(),
-                message: format!(
-                    "параметр {k:?} должен быть числом (движок отвергает не-числа)"
-                ),
+                message: format!("параметр {k:?} должен быть числом (движок отвергает не-числа)"),
             });
         }
     }
@@ -2239,7 +2366,9 @@ fn mix_fingerprint(snapshot: &Value) -> String {
         // тот же код, чтобы движковый −0.0 не рожал ложный «устарел»)
         for value in [
             t.get("volume_db").and_then(Value::as_f64),
-            t.get("pan").and_then(Value::as_array).and_then(|a| effective_pan(a)),
+            t.get("pan")
+                .and_then(Value::as_array)
+                .and_then(|a| effective_pan(a)),
         ] {
             match value {
                 Some(v) if v != 0.0 => {
@@ -2321,31 +2450,30 @@ struct MixSeed {
 ///    заглушенный трек / активный solo (слышна только эта партия).
 fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
     let mut seeds = Vec::new();
-    let non_master: Vec<&TrackLevel> =
-        tracks.iter().filter(|t| t.kind != "master").collect();
+    let non_master: Vec<&TrackLevel> = tracks.iter().filter(|t| t.kind != "master").collect();
 
     // 1) разброс громкостей (медиана по слышимым громкостям)
-    let mut vols: Vec<f64> =
-        non_master.iter().filter_map(|t| t.volume_db).collect();
+    let mut vols: Vec<f64> = non_master.iter().filter_map(|t| t.volume_db).collect();
     vols.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     if vols.len() >= 2 {
         let spread = round2(vols[vols.len() - 1] - vols[0]);
         let median = vols[(vols.len() - 1) / 2];
         if spread >= 6.0 {
-            let outlier = non_master.iter().fold(None::<&TrackLevel>, |acc, t| {
-                match (acc, t.volume_db) {
-                    (None, Some(_)) => Some(t),
-                    (Some(best), Some(v)) => {
-                        let db = best.volume_db.unwrap_or(0.0);
-                        if (db - median).abs() < (v - median).abs() {
-                            Some(t)
-                        } else {
-                            acc
+            let outlier =
+                non_master
+                    .iter()
+                    .fold(None::<&TrackLevel>, |acc, t| match (acc, t.volume_db) {
+                        (None, Some(_)) => Some(t),
+                        (Some(best), Some(v)) => {
+                            let db = best.volume_db.unwrap_or(0.0);
+                            if (db - median).abs() < (v - median).abs() {
+                                Some(t)
+                            } else {
+                                acc
+                            }
                         }
-                    }
-                    _ => acc,
-                }
-            });
+                        _ => acc,
+                    });
             if let Some(t) = outlier {
                 let v = t.volume_db.unwrap_or(median);
                 let delta = round2(median - v);
@@ -2388,18 +2516,16 @@ fn plan_session_proposals(tracks: &[TrackLevel]) -> Vec<MixSeed> {
         .filter(|t| t.pan.map(|p| p.abs() < 0.05).unwrap_or(false))
         .collect();
     if center.len() >= 2 {
-        let loudest = center.iter().fold(None::<&TrackLevel>, |acc, t| {
-            match (acc, t.volume_db) {
+        let loudest = center
+            .iter()
+            .fold(None::<&TrackLevel>, |acc, t| match (acc, t.volume_db) {
                 (None, _) => Some(t),
-                (Some(best), Some(v)) => {
-                    match best.volume_db {
-                        Some(a) if a >= v => acc,
-                        _ => Some(t),
-                    }
-                }
+                (Some(best), Some(v)) => match best.volume_db {
+                    Some(a) if a >= v => acc,
+                    _ => Some(t),
+                },
                 _ => acc,
-            }
-        });
+            });
         if let Some(t) = loudest {
             let pan = if t.id % 2 == 0 { 0.4 } else { -0.4 };
             let side = if pan < 0.0 { "L" } else { "R" };
@@ -2498,7 +2624,11 @@ fn plan_mix_proposals(
     if delta.abs() >= 0.5
         && let Some(master) = tracks.iter().find(|t| t.kind == "master")
     {
-        let dir = if delta > 0.0 { "тише" } else { "громче" };
+        let dir = if delta > 0.0 {
+            "тише"
+        } else {
+            "громче"
+        };
         // R2: подъём ограничен запасом по пику (потолок −0.1 dBTP) —
         // дальше нужен лимитер, не гейн; пишем это в rationale честно.
         let headroom = PEAK_CEILING_DBFS - bounce_true_peak;
@@ -2515,7 +2645,11 @@ fn plan_mix_proposals(
                 "микс на {:.1} дБ {dir} лупа (LUFS {bounce_lufs:.1} против {loop_lufs:.1})",
                 delta.abs()
             );
-            let rationale = if note.is_empty() { base } else { format!("{base}; {note}") };
+            let rationale = if note.is_empty() {
+                base
+            } else {
+                format!("{base}; {note}")
+            };
             seeds.push(MixSeed {
                 kind: MixProposalKind::GainBalance,
                 track_id: master.id,
@@ -2727,13 +2861,16 @@ fn plan_master_cards(
             let mut note = String::new();
             let mut effective = delta;
             if delta > 0.0 && delta > headroom {
-                note =
-                    "запас по пику мал — гейн ограничен, дальше лимитер/ceiling".into();
+                note = "запас по пику мал — гейн ограничен, дальше лимитер/ceiling".into();
                 effective = headroom.max(0.0);
             }
             let effective = round2(effective);
             if effective.abs() >= 0.05 {
-                let dir = if delta > 0.0 { "тише" } else { "громче" };
+                let dir = if delta > 0.0 {
+                    "тише"
+                } else {
+                    "громче"
+                };
                 let mut rationale = format!(
                     "{subject_word} на {:.1} дБ {dir} цели ({:.1} против {:.1} LUFS)",
                     delta.abs(),
@@ -2840,7 +2977,11 @@ fn plan_master_cards(
                     // low_shelf +1.0»)
                     let knob_delta = round2(gap * 0.25).clamp(-3.0, 3.0);
                     if knob_delta.abs() >= 0.5 {
-                        let dir = if *gap > 0.0 { "громче" } else { "тише" };
+                        let dir = if *gap > 0.0 {
+                            "громче"
+                        } else {
+                            "тише"
+                        };
                         let slot = occupied_numeric_slot(chains, "eq_7band");
                         let mut params = std::collections::BTreeMap::new();
                         params.insert(knob.to_string(), json!(knob_delta));
@@ -3069,7 +3210,6 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-
 fn unavailable(slot: &str) -> CoreError {
     CoreError::Tool {
         tool: slot.into(),
@@ -3095,10 +3235,9 @@ mod tests {
             MasteringPlan::Normalize
         );
         match plan_mastering(DEMO_RAW.0, DEMO_RAW.1, APPLE_LUFS) {
-            MasteringPlan::Gain(gain) => assert!(
-                (gain - 3.37).abs() < 0.01,
-                "точный гейн до Apple: {gain}"
-            ),
+            MasteringPlan::Gain(gain) => {
+                assert!((gain - 3.37).abs() < 0.01, "точный гейн до Apple: {gain}")
+            }
             other => panic!("ожидался точный гейн, получили {other:?}"),
         }
     }
@@ -3260,7 +3399,11 @@ mod tests {
         assert_eq!(g.delta_db, Some(5.0), "к медиане");
         assert!(g.confidence >= 0.5 && g.confidence <= 0.75);
         // честная граница: LUFS/MASTER не рождаются без bounce
-        assert!(seeds.iter().all(|s| s.kind != MixProposalKind::MasterTarget));
+        assert!(
+            seeds
+                .iter()
+                .all(|s| s.kind != MixProposalKind::MasterTarget)
+        );
         assert_eq!(g.lufs_delta, None, "LUFS-метрик по сессии нет");
     }
 
@@ -3293,14 +3436,15 @@ mod tests {
             tl(28, "Master 1", "master", Some(0.0), None),
         ];
         let seeds = plan_session_proposals(&tracks);
-        let muted: Vec<&MixSeed> =
-            seeds.iter().filter(|s| s.delta_display == "заглушён").collect();
+        let muted: Vec<&MixSeed> = seeds
+            .iter()
+            .filter(|s| s.delta_display == "заглушён")
+            .collect();
         assert_eq!(muted.len(), 1);
         assert_eq!(muted[0].track_id, 9);
         assert_eq!(muted[0].kind, MixProposalKind::MuteCheck);
         assert_eq!(muted[0].confidence, 0.9, "факт снимка — не эвристика");
-        let solo: Vec<&MixSeed> =
-            seeds.iter().filter(|s| s.delta_display == "solo").collect();
+        let solo: Vec<&MixSeed> = seeds.iter().filter(|s| s.delta_display == "solo").collect();
         assert_eq!(solo.len(), 1);
         assert_eq!(solo[0].track_id, 12);
     }
@@ -3324,7 +3468,8 @@ mod tests {
             json!({"id": id, "name": "Bass", "kind": "instrument",
                    "volume_db": vol, "pan": [0.0], "mute": mute, "solo": false})
         };
-        let snap = json!({"engine": "up", "tracks": [track(7, -5.0, false), track(28, 0.0, false)]});
+        let snap =
+            json!({"engine": "up", "tracks": [track(7, -5.0, false), track(28, 0.0, false)]});
         let base = mix_fingerprint(&snap);
         assert_eq!(base, mix_fingerprint(&snap), "детерминизм");
 
@@ -3334,16 +3479,27 @@ mod tests {
         assert_eq!(base, mix_fingerprint(&reordered), "порядок не в счёте");
 
         // чувствительность: громкость, мут, пан, состав
-        let loud = json!({"engine": "up", "tracks": [track(7, -2.0, false), track(28, 0.0, false)]});
-        let muted = json!({"engine": "up", "tracks": [track(7, -5.0, true), track(28, 0.0, false)]});
+        let loud =
+            json!({"engine": "up", "tracks": [track(7, -2.0, false), track(28, 0.0, false)]});
+        let muted =
+            json!({"engine": "up", "tracks": [track(7, -5.0, true), track(28, 0.0, false)]});
         let panned = json!({"engine": "up", "tracks": [
             json!({"id": 7, "name": "Bass", "kind": "instrument",
                    "volume_db": -5.0, "pan": [-0.4], "mute": false, "solo": false}),
             track(28, 0.0, false)]});
         let extra = json!({"engine": "up", "tracks":
             [track(7, -5.0, false), track(28, 0.0, false), track(9, -6.0, false)]});
-        for (what, snap2) in [("громкость", loud), ("мут", muted), ("пан", panned), ("состав", extra)] {
-            assert_ne!(base, mix_fingerprint(&snap2), "{what} должен менять отпечаток");
+        for (what, snap2) in [
+            ("громкость", loud),
+            ("мут", muted),
+            ("пан", panned),
+            ("состав", extra),
+        ] {
+            assert_ne!(
+                base,
+                mix_fingerprint(&snap2),
+                "{what} должен менять отпечаток"
+            );
         }
         // −0.0 и 0.0 — один отпечаток (движковый −0.0 не рожает ложный «устарел»)
         let neg_zero = json!({"engine": "up", "tracks": [
@@ -3394,8 +3550,15 @@ mod tests {
         let delta = band_delta_db(3e-3, 3e-4);
         assert_eq!(delta, 10.0);
         let seeds = plan_mix_proposals(-15.5, -15.5, -4.35, delta, &tracks);
-        let p = seeds.iter().find(|s| s.kind == MixProposalKind::PanSplit).expect("pan_split");
-        assert_eq!(p.band_delta, Some(10.0), "в метриках — дБ, не линейные энергии");
+        let p = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::PanSplit)
+            .expect("pan_split");
+        assert_eq!(
+            p.band_delta,
+            Some(10.0),
+            "в метриках — дБ, не линейные энергии"
+        );
     }
 
     /// v0.3: гейн-баланс на мастере по LUFS-разнице, конфиденс в честных
@@ -3413,7 +3576,11 @@ mod tests {
             .expect("гейн-предложение на мастере");
         assert_eq!(g.track_id, 28);
         assert_eq!(g.delta_db, Some(3.87));
-        assert!((0.5..=0.75).contains(&g.confidence), "честный confidence: {}", g.confidence);
+        assert!(
+            (0.5..=0.75).contains(&g.confidence),
+            "честный confidence: {}",
+            g.confidence
+        );
         assert_eq!(g.true_peak, Some(-4.35));
         assert!(seeds.iter().all(|s| s.kind != MixProposalKind::PanSplit));
         // микс уже в балансе — честный no-suggestions
@@ -3433,13 +3600,21 @@ mod tests {
             .find(|s| s.kind == MixProposalKind::GainBalance)
             .expect("гейн-предложение с клампом");
         assert_eq!(g.delta_db, Some(4.25), "дельта срезана запасом пика");
-        assert!(g.rationale.contains("лимитер"), "rationale: {}", g.rationale);
+        assert!(
+            g.rationale.contains("лимитер"),
+            "rationale: {}",
+            g.rationale
+        );
         assert!(
             !g.rationale.ends_with("; "),
             "R13: rationale без хвостового разделителя: {:?}",
             g.rationale
         );
-        assert_eq!(g.lufs_delta, Some(7.37), "полная дельта остаётся в метриках");
+        assert_eq!(
+            g.lufs_delta,
+            Some(7.37),
+            "полная дельта остаётся в метриках"
+        );
         // запаса нет (пик на потолке) — гейна не предложить, пусто честно
         assert!(plan_mix_proposals(-12.0, -19.37, -0.1, 0.0, &tracks).is_empty());
         // ослабление вниз клампу не подлежит
@@ -3490,7 +3665,12 @@ mod tests {
     use std::collections::BTreeMap;
 
     fn slot_at(slot: serde_json::Value, plugin: &str) -> InsertSlot {
-        InsertSlot { slot, plugin: plugin.into(), bypass: false, params: Value::Null }
+        InsertSlot {
+            slot,
+            plugin: plugin.into(),
+            bypass: false,
+            params: Value::Null,
+        }
     }
 
     /// GAIN — RULE-карточка: арифметика до цели, conf не рисуется (1.0
@@ -3515,23 +3695,31 @@ mod tests {
         assert_eq!(g.grade, ProposalGrade::Rule, "RULE: арифметика, не вкус");
         assert_eq!(g.confidence, 1.0, "conf не рисуется — маркер арифметики");
         assert_eq!(g.subject, Some(MasterSubject::Master));
-        assert!(g.rationale.contains("микс"), "субъект-слово: {}", g.rationale);
+        assert!(
+            g.rationale.contains("микс"),
+            "субъект-слово: {}",
+            g.rationale
+        );
         // цели нет — GAIN не рождается
-        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::GainBalance));
+        assert!(
+            plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::GainBalance)
+        );
         // в цели (|дельта| < 0.5) — карточки нет, честный no-cards
         let on_target = mm(-14.2, -6.0, None, &[("mid", 1e-4)]);
-        assert!(plan_master_cards(
-            MasterSubject::Master,
-            Some(SPOTIFY_LUFS),
-            &track,
-            &on_target,
-            None,
-            &[]
-        )
-        .iter()
-        .all(|s| s.kind != MixProposalKind::GainBalance));
+        assert!(
+            plan_master_cards(
+                MasterSubject::Master,
+                Some(SPOTIFY_LUFS),
+                &track,
+                &on_target,
+                None,
+                &[]
+            )
+            .iter()
+            .all(|s| s.kind != MixProposalKind::GainBalance)
+        );
     }
 
     /// R2-наследие: подъём срезан запасом пика с честной пометкой,
@@ -3607,9 +3795,18 @@ mod tests {
         );
         // пик в запасе — RULE не рождается
         let quiet_peak = mm(-14.0, -2.4, None, &[("mid", 1e-4)]);
-        assert!(plan_master_cards(MasterSubject::Master, None, &track, &quiet_peak, None, &chains)
+        assert!(
+            plan_master_cards(
+                MasterSubject::Master,
+                None,
+                &track,
+                &quiet_peak,
+                None,
+                &chains
+            )
             .iter()
-            .all(|s| s.kind != MixProposalKind::CeilingLimit));
+            .all(|s| s.kind != MixProposalKind::CeilingLimit)
+        );
         // максимайзер в буквенном слоте — контракту не покрыт: вставка
         let letter_chain = vec![slot_at(serde_json::json!("a"), "maximizer")];
         let c = plan_master_cards(MasterSubject::Master, None, &track, &m, None, &letter_chain)
@@ -3626,10 +3823,8 @@ mod tests {
     fn plan_tonal_shape_from_bands_delta() {
         let track = tl(28, "Master 1", "master", Some(0.0), None);
         let m = mm(-14.0, -4.0, None, &[("sub_bass", 1e-3), ("mid", 1e-4)]);
-        let loop_bands = BTreeMap::from([
-            ("sub_bass".to_string(), 1e-4),
-            ("mid".to_string(), 1e-4),
-        ]);
+        let loop_bands =
+            BTreeMap::from([("sub_bass".to_string(), 1e-4), ("mid".to_string(), 1e-4)]);
         let seeds = plan_master_cards(
             MasterSubject::Master,
             None,
@@ -3672,33 +3867,39 @@ mod tests {
         assert_eq!(t.slot, Some(5));
         // разрывы < 3 дБ — суждения нет
         let quiet = mm(-14.0, -4.0, None, &[("sub_bass", 1.1e-4), ("mid", 1e-4)]);
-        assert!(plan_master_cards(
-            MasterSubject::Master,
-            None,
-            &track,
-            &quiet,
-            Some(&loop_bands),
-            &[],
-        )
-        .iter()
-        .all(|s| s.kind != MixProposalKind::TonalShape));
-        // эталона нет — TONAL не рождается (graceful, §0.6)
-        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+        assert!(
+            plan_master_cards(
+                MasterSubject::Master,
+                None,
+                &track,
+                &quiet,
+                Some(&loop_bands),
+                &[],
+            )
             .iter()
-            .all(|s| s.kind != MixProposalKind::TonalShape));
+            .all(|s| s.kind != MixProposalKind::TonalShape)
+        );
+        // эталона нет — TONAL не рождается (graceful, §0.6)
+        assert!(
+            plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::TonalShape)
+        );
         // разрыв в полосе без ручки eq — карточку не выдумываем
         let odd = mm(-14.0, -4.0, None, &[("мусорная_полоса", 1e-2)]);
         let odd_loop = BTreeMap::from([("мусорная_полоса".to_string(), 1e-4)]);
-        assert!(plan_master_cards(
-            MasterSubject::Master,
-            None,
-            &track,
-            &odd,
-            Some(&odd_loop),
-            &[],
-        )
-        .iter()
-        .all(|s| s.kind != MixProposalKind::TonalShape));
+        assert!(
+            plan_master_cards(
+                MasterSubject::Master,
+                None,
+                &track,
+                &odd,
+                Some(&odd_loop),
+                &[],
+            )
+            .iter()
+            .all(|s| s.kind != MixProposalKind::TonalShape)
+        );
     }
 
     /// SHELF/SUB (луп, GUESS 0.35–0.5): суб против медианы СВОИХ полос,
@@ -3706,7 +3907,12 @@ mod tests {
     #[test]
     fn plan_shelf_sub_from_internal_profile() {
         let track = tl(9, "loop_am90", "audio", Some(0.0), None);
-        let m = mm(-9.5, -8.7, None, &[("sub_bass", 1e-2), ("bass", 1e-3), ("mid", 1e-3)]);
+        let m = mm(
+            -9.5,
+            -8.7,
+            None,
+            &[("sub_bass", 1e-2), ("bass", 1e-3), ("mid", 1e-3)],
+        );
         let seeds = plan_master_cards(MasterSubject::LoopTrack, None, &track, &m, None, &[]);
         let s = seeds
             .iter()
@@ -3718,22 +3924,37 @@ mod tests {
             Some(&serde_json::json!(-3.0))
         );
         assert!(s.rationale.contains("из твоего же лупа"), "{}", s.rationale);
-        assert!((0.35..=0.5).contains(&s.confidence), "GUESS-диапазон: {}", s.confidence);
+        assert!(
+            (0.35..=0.5).contains(&s.confidence),
+            "GUESS-диапазон: {}",
+            s.confidence
+        );
         assert_eq!(s.subject, Some(MasterSubject::LoopTrack));
         // суб в норме (разрыв < 3 дБ) — карточки нет
-        let balanced = mm(-9.5, -8.7, None, &[("sub_bass", 1e-3), ("bass", 1e-3), ("mid", 1e-3)]);
-        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &balanced, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::ShelfSub));
+        let balanced = mm(
+            -9.5,
+            -8.7,
+            None,
+            &[("sub_bass", 1e-3), ("bass", 1e-3), ("mid", 1e-3)],
+        );
+        assert!(
+            plan_master_cards(MasterSubject::LoopTrack, None, &track, &balanced, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::ShelfSub)
+        );
         // один суб-бас без остальных полос — сравнивать не с чем
         let lonely = mm(-9.5, -8.7, None, &[("sub_bass", 1e-2)]);
-        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &lonely, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::ShelfSub));
+        assert!(
+            plan_master_cards(MasterSubject::LoopTrack, None, &track, &lonely, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::ShelfSub)
+        );
         // на мастере этот планер ветки нет — TONAL/SHELF из профиля не рождаются
-        assert!(plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::ShelfSub));
+        assert!(
+            plan_master_cards(MasterSubject::Master, None, &track, &m, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::ShelfSub)
+        );
     }
 
     /// GLUE (GUESS 0.4–0.5): crest ≥ 12 → compressor ratio 2:1 mix 40%;
@@ -3765,13 +3986,17 @@ mod tests {
         assert_eq!(g.slot, Some(3));
         // динамика в норме / crest не измерен — карточки нет
         let tight = mm(-9.5, -8.7, Some(9.0), &[("mid", 1e-4)]);
-        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &tight, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::GlueCompress));
+        assert!(
+            plan_master_cards(MasterSubject::LoopTrack, None, &track, &tight, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::GlueCompress)
+        );
         let no_crest = mm(-9.5, -8.7, None, &[("mid", 1e-4)]);
-        assert!(plan_master_cards(MasterSubject::LoopTrack, None, &track, &no_crest, None, &[])
-            .iter()
-            .all(|s| s.kind != MixProposalKind::GlueCompress));
+        assert!(
+            plan_master_cards(MasterSubject::LoopTrack, None, &track, &no_crest, None, &[])
+                .iter()
+                .all(|s| s.kind != MixProposalKind::GlueCompress)
+        );
     }
 
     /// Порядок карточек = сигнальный порядок цепи: GAIN → CEILING → полка →
@@ -3801,7 +4026,11 @@ mod tests {
             "сигнальный порядок: {:?}",
             kinds
         );
-        assert!(seeds.iter().all(|s| s.subject == Some(MasterSubject::Master)));
+        assert!(
+            seeds
+                .iter()
+                .all(|s| s.subject == Some(MasterSubject::Master))
+        );
         // сорта не перемешаны: RULE — GAIN/CEILING, GUESS — полка/GLUE
         assert_eq!(seeds[0].grade, ProposalGrade::Rule);
         assert_eq!(seeds[1].grade, ProposalGrade::Rule);

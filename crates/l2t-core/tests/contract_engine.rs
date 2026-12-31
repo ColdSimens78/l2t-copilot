@@ -18,7 +18,10 @@ fn engine_v0201_golden_invariants() {
 
     // event.tempo: {bpm, tick}
     let tempo = &g["event.tempo"];
-    assert!(tempo["bpm"].is_f64() || tempo["bpm"].is_u64(), "bpm — число");
+    assert!(
+        tempo["bpm"].is_f64() || tempo["bpm"].is_u64(),
+        "bpm — число"
+    );
     assert!(tempo["tick"].is_u64(), "tick — число");
 
     // markers.add: {id, number}; kind нормализуется движком в "Marker",
@@ -27,12 +30,21 @@ fn engine_v0201_golden_invariants() {
     assert!(marker["id"].is_u64() && marker["number"].is_u64());
 
     // file.import_midi: {tracks: [id…]}
-    let imp = g["file.import_midi"]["tracks"].as_array().expect("tracks — массив id");
+    let imp = g["file.import_midi"]["tracks"]
+        .as_array()
+        .expect("tracks — массив id");
     assert!(imp.iter().all(|v| v.is_u64()));
 
     // bounce_mix: полный набор ключей LUFS-отчёта (форма v0.5.0 идентична)
     let bounce = &g["bounce_mix"];
-    for key in ["bytes", "lufs", "path", "peak_db", "seconds", "true_peak_db"] {
+    for key in [
+        "bytes",
+        "lufs",
+        "path",
+        "peak_db",
+        "seconds",
+        "true_peak_db",
+    ] {
         assert!(bounce.get(key).is_some(), "bounce_mix.{key} обязан быть");
     }
 
@@ -43,7 +55,10 @@ fn engine_v0201_golden_invariants() {
     assert_eq!(keys, 24);
     assert_eq!(insp["tempo"][0]["bpm"], serde_json::json!(90.0));
     assert_eq!(insp["markers"][0]["kind"], serde_json::json!("Marker"));
-    assert_eq!(insp["markers"][0]["name"], serde_json::json!("Key: A minor"));
+    assert_eq!(
+        insp["markers"][0]["name"],
+        serde_json::json!("Key: A minor")
+    );
     assert_eq!(insp["tracks"][0]["clips"][0]["notes"], serde_json::json!(5));
 }
 
@@ -52,12 +67,26 @@ fn golden_v050_and_v0201_forms_match() {
     let old: Value = serde_json::from_str(GOLDEN_V050).unwrap();
     let new: Value = serde_json::from_str(GOLDEN).unwrap();
     // верхнеуровневые формы обеих версий совпали поле-в-поле (спайк §7.2)
-    for cmd in ["new_session", "event.tempo", "markers.add", "file.import_midi", "edit.undo"] {
+    for cmd in [
+        "new_session",
+        "event.tempo",
+        "markers.add",
+        "file.import_midi",
+        "edit.undo",
+    ] {
         let a = old[cmd].as_object().expect(cmd).keys().collect::<Vec<_>>();
         let b = new[cmd].as_object().expect(cmd).keys().collect::<Vec<_>>();
         assert_eq!(a, b, "форма {cmd} разошлась между v0.5.0 и v0.20.1");
     }
-    let bounce_old = old["bounce_mix"].as_object().unwrap().keys().collect::<Vec<_>>();
-    let bounce_new = new["bounce_mix"].as_object().unwrap().keys().collect::<Vec<_>>();
+    let bounce_old = old["bounce_mix"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect::<Vec<_>>();
+    let bounce_new = new["bounce_mix"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect::<Vec<_>>();
     assert_eq!(bounce_old, bounce_new, "форма bounce_mix разошлась");
 }

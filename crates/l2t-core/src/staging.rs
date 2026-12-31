@@ -36,11 +36,13 @@ pub fn staging_read_checked(dir: &Path) -> (Vec<ManifestRecord>, bool) {
 
 /// Записать манифест целиком (создаёт staging-dir при необходимости).
 pub fn staging_write(dir: &Path, records: &[ManifestRecord]) -> CoreResult<()> {
-    std::fs::create_dir_all(dir).map_err(|e| staging_err(format!("не создал {}: {e}", dir.display())))?;
+    std::fs::create_dir_all(dir)
+        .map_err(|e| staging_err(format!("не создал {}: {e}", dir.display())))?;
     let path = dir.join(MANIFEST_FILE);
     let json = serde_json::to_vec_pretty(records)
         .map_err(|e| staging_err(format!("сериализация manifest: {e}")))?;
-    std::fs::write(&path, json).map_err(|e| staging_err(format!("не записал {}: {e}", path.display())))
+    std::fs::write(&path, json)
+        .map_err(|e| staging_err(format!("не записал {}: {e}", path.display())))
 }
 
 /// Добавить suggestion-инстанс (decision: None = generated).
@@ -82,8 +84,14 @@ pub fn staging_log_decision(
 /// если решённых записей нет (UI показывает no-data, урок ui-acceptance-rate).
 pub fn acceptance_rate(dir: &Path) -> Option<f64> {
     let records = staging_read(dir);
-    let accepted = records.iter().filter(|r| r.decision == Some(SuggestionStatus::Accepted)).count();
-    let rejected = records.iter().filter(|r| r.decision == Some(SuggestionStatus::Rejected)).count();
+    let accepted = records
+        .iter()
+        .filter(|r| r.decision == Some(SuggestionStatus::Accepted))
+        .count();
+    let rejected = records
+        .iter()
+        .filter(|r| r.decision == Some(SuggestionStatus::Rejected))
+        .count();
     let total = accepted + rejected;
     if total == 0 {
         None
@@ -128,7 +136,10 @@ pub fn loop_ref_read(dir: &Path) -> Option<crate::contract::LoopRef> {
 }
 
 fn staging_err(message: String) -> CoreError {
-    CoreError::Tool { tool: "manifest".into(), message }
+    CoreError::Tool {
+        tool: "manifest".into(),
+        message,
+    }
 }
 
 fn now_ms() -> u64 {
@@ -147,7 +158,13 @@ mod tests {
         Suggestion {
             version,
             part,
-            notes: vec![Note { note: 45, start: 0, end: 240, velocity: 100, channel: 0 }],
+            notes: vec![Note {
+                note: 45,
+                start: 0,
+                end: 240,
+                velocity: 100,
+                channel: 0,
+            }],
             rationale: "тест".into(),
             confidence: 1.0,
             source_tool: "midi-gen.generate_bassline".into(),
@@ -196,7 +213,10 @@ mod tests {
         // лог восстанавливается перезаписью
         staging_append(&dir, &sug(1, Part::Bass)).unwrap();
         assert_eq!(staging_read(&dir).len(), 1);
-        assert!(staging_read_checked(&dir).1, "после перезаписи манифест здоров");
+        assert!(
+            staging_read_checked(&dir).1,
+            "после перезаписи манифест здоров"
+        );
     }
 
     /// C11: эталон лупа — roundtrip записи/чтения; нет файла или битый —

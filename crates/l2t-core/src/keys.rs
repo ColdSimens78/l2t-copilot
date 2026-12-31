@@ -2,8 +2,9 @@
 //! для Self-Check (правило шины №7). Семантика 1:1 с питон-версией,
 //! тесты — те же инварианты (A minor ≡ C major; A minor ≢ A major).
 
-pub const PC_NAMES: [&str; 12] =
-    ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+pub const PC_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
 
 /// `'A minor' | 'Am' | 'C#' | 'Bbm' -> (питч-класс тоники, minor|major)`.
 pub fn parse_key(key: &str) -> Result<(u8, Mode), String> {

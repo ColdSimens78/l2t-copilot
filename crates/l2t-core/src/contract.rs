@@ -761,7 +761,13 @@ mod tests {
         let s = Suggestion {
             version: 2,
             part: Part::Bass,
-            notes: vec![Note { note: 45, start: 0, end: 240, velocity: 100, channel: 0 }],
+            notes: vec![Note {
+                note: 45,
+                start: 0,
+                end: 240,
+                velocity: 100,
+                channel: 0,
+            }],
             rationale: "синкопа на 1.5/3.5 с, корень Am".into(),
             confidence: 0.84,
             source_tool: "midi-gen.generate_bassline".into(),
@@ -798,7 +804,10 @@ mod tests {
         assert_eq!(v["engine"], serde_json::json!("down"));
         // C6 (v0.2): ключ session_name присутствует всегда — null без движка
         // (TS-зеркало: `session_name: string | null`)
-        assert!(v.get("session_name").is_some(), "ключ session_name обязан быть");
+        assert!(
+            v.get("session_name").is_some(),
+            "ключ session_name обязан быть"
+        );
         assert!(v["session_name"].is_null());
     }
 
@@ -812,9 +821,10 @@ mod tests {
             serde_json::from_value(serde_json::json!({"path": "/l.wav"})).unwrap();
         assert_eq!(x.path, "/l.wav");
         assert_eq!(x.copy_into_workspace, None, "C5-флаг опционален");
-        let x: AnalyzeLoopInput =
-            serde_json::from_value(serde_json::json!({"path": "/l.wav", "copy_into_workspace": true}))
-                .unwrap();
+        let x: AnalyzeLoopInput = serde_json::from_value(
+            serde_json::json!({"path": "/l.wav", "copy_into_workspace": true}),
+        )
+        .unwrap();
         assert_eq!(x.copy_into_workspace, Some(true));
 
         let x: GeneratePartParams =
@@ -854,7 +864,8 @@ mod tests {
         let x: InsertPluginInput = serde_json::from_value(serde_json::json!({
             "track": "Master 1", "plugin": "eq_7band", "slot": 1,
             "params": {"hpf_freq": 40.0}
-        })).unwrap();
+        }))
+        .unwrap();
         assert_eq!(x.slot, Some(1));
         let x: GetChainsInput =
             serde_json::from_value(serde_json::json!({"track": "Master 1"})).unwrap();
@@ -864,13 +875,20 @@ mod tests {
             serde_json::from_value(serde_json::json!({"tracks": [9], "on": true})).unwrap();
         assert_eq!((x.tracks.as_deref(), x.on), (Some(&[9u64][..]), true));
         let x: MixMuteInput = serde_json::from_value(serde_json::json!({"on": false})).unwrap();
-        assert_eq!((x.tracks.as_deref(), x.on), (None, false), "без tracks — вся сессия");
+        assert_eq!(
+            (x.tracks.as_deref(), x.on),
+            (None, false),
+            "без tracks — вся сессия"
+        );
 
         let x: ImportTrackInput =
             serde_json::from_value(serde_json::json!({"path": "/l.wav"})).unwrap();
         assert_eq!(x.path, "/l.wav");
 
-        let lr = LoopRef { loop_path: "/ws/loop.wav".into(), ts: 1733472000 };
+        let lr = LoopRef {
+            loop_path: "/ws/loop.wav".into(),
+            ts: 1733472000,
+        };
         let v = serde_json::to_value(&lr).unwrap();
         assert_eq!(v["loop_path"], serde_json::json!("/ws/loop.wav"));
         let back: LoopRef = serde_json::from_value(v).unwrap();
@@ -882,7 +900,8 @@ mod tests {
              "proposed": {"delta_db": 1.5, "pan": null}, "delta_display": "+1.5 дБ",
              "rationale": "микс тише лупа", "metrics": {"lufs_delta": 1.5, "band_delta": null},
              "confidence": 0.6, "source": "l2t-core"}
-        ]})).unwrap();
+        ]}))
+        .unwrap();
         assert_eq!(x.proposals.len(), 1);
         assert_eq!(x.proposals[0].kind, MixProposalKind::GainBalance);
 
@@ -891,18 +910,24 @@ mod tests {
         assert!(x.proposals.is_empty());
 
         // неизвестная партия — ошибка десериализации, а не молчаливый bass
-        assert!(serde_json::from_value::<PartVersion>(
-            serde_json::json!({"part": "pad", "version": 1})
-        )
-        .is_err());
+        assert!(
+            serde_json::from_value::<PartVersion>(serde_json::json!({"part": "pad", "version": 1}))
+                .is_err()
+        );
     }
 
     /// AdoptLoopOutput TS-зеркала: `{tempo: number, marker: string}`.
     #[test]
     fn adopt_result_serializes_tempo_and_marker() {
-        let v = serde_json::to_value(AdoptResult { tempo: 94.0, marker: "Key: D minor".into() })
-            .unwrap();
-        assert_eq!(v, serde_json::json!({"tempo": 94.0, "marker": "Key: D minor"}));
+        let v = serde_json::to_value(AdoptResult {
+            tempo: 94.0,
+            marker: "Key: D minor".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            v,
+            serde_json::json!({"tempo": 94.0, "marker": "Key: D minor"})
+        );
     }
 
     /// v0.2.1+: цели на проводе — те же строки, что в TS-зеркале, у
@@ -996,13 +1021,27 @@ mod tests {
     fn mix_proposal_serializes_like_spec_dictionary() {
         let p = MixProposal {
             id: "mix-1-0".into(),
-            target: MixTarget { track_id: 28, track_name: "Master 1".into() },
+            target: MixTarget {
+                track_id: 28,
+                track_name: "Master 1".into(),
+            },
             kind: MixProposalKind::GainBalance,
-            current: MixCurrent { volume_db: Some(0.0), pan: None },
-            proposed: MixProposed { delta_db: Some(1.5), pan: None, plugin_params: None },
+            current: MixCurrent {
+                volume_db: Some(0.0),
+                pan: None,
+            },
+            proposed: MixProposed {
+                delta_db: Some(1.5),
+                pan: None,
+                plugin_params: None,
+            },
             delta_display: "+1.5 дБ".into(),
             rationale: "микс на 1.5 дБ тише лупа".into(),
-            metrics: MixMetrics { lufs_delta: Some(1.5), band_delta: None, true_peak: Some(-4.35) },
+            metrics: MixMetrics {
+                lufs_delta: Some(1.5),
+                band_delta: None,
+                true_peak: Some(-4.35),
+            },
             confidence: 0.6,
             source: "l2t-core: mix_snapshot + analyzer compare".into(),
             fingerprint: Some("0123abcd".into()),
@@ -1033,9 +1072,17 @@ mod tests {
             "proposed": {"delta_db": null, "pan": -0.4}, "delta_display": "центр → L 0.4",
             "rationale": "центр скучен", "metrics": {"band_delta": 3.2},
             "confidence": 0.5, "source": "l2t-core"
-        })).unwrap();
-        assert_eq!(legacy.fingerprint, None, "отсутствие fp — легально (serde default)");
-        assert_eq!(legacy.mode, MixSource::Bounce, "отсутствие mode — bounce по умолчанию");
+        }))
+        .unwrap();
+        assert_eq!(
+            legacy.fingerprint, None,
+            "отсутствие fp — легально (serde default)"
+        );
+        assert_eq!(
+            legacy.mode,
+            MixSource::Bounce,
+            "отсутствие mode — bounce по умолчанию"
+        );
         assert_eq!(
             legacy.grade,
             ProposalGrade::Guess,
@@ -1055,15 +1102,29 @@ mod tests {
         params.insert("ceiling".into(), serde_json::json!(-1.0));
         let p = MixProposal {
             id: "master-1-0".into(),
-            target: MixTarget { track_id: 28, track_name: "Master 1".into() },
+            target: MixTarget {
+                track_id: 28,
+                track_name: "Master 1".into(),
+            },
             kind: MixProposalKind::CeilingLimit,
-            current: MixCurrent { volume_db: None, pan: None },
-            proposed: MixProposed { delta_db: None, pan: None, plugin_params: Some(params.clone()) },
+            current: MixCurrent {
+                volume_db: None,
+                pan: None,
+            },
+            proposed: MixProposed {
+                delta_db: None,
+                pan: None,
+                plugin_params: Some(params.clone()),
+            },
             delta_display: "потолок → −1.0 dBTP".into(),
             rationale: "пик −0.3 выше потолка −1.0: на Master 1 стоит maximizer —
                 предлагаю его ceiling, а не второй лимитер"
                 .into(),
-            metrics: MixMetrics { lufs_delta: None, band_delta: None, true_peak: Some(-0.3) },
+            metrics: MixMetrics {
+                lufs_delta: None,
+                band_delta: None,
+                true_peak: Some(-0.3),
+            },
             // RULE: conf не рисуется — 1.0 как маркер «арифметика»
             confidence: 1.0,
             source: "l2t-core: мастер-замер (analyzer + движок)".into(),
@@ -1081,7 +1142,10 @@ mod tests {
         assert_eq!(v["plugin"], serde_json::json!("maximizer"));
         assert_eq!(v["subject"], serde_json::json!("master"));
         assert_eq!(v["mode"], serde_json::json!("master"));
-        assert_eq!(v["proposed"]["plugin_params"]["ceiling"], serde_json::json!(-1.0));
+        assert_eq!(
+            v["proposed"]["plugin_params"]["ceiling"],
+            serde_json::json!(-1.0)
+        );
         let back: MixProposal = serde_json::from_value(v).unwrap();
         assert_eq!(back, p);
     }
@@ -1156,7 +1220,10 @@ mod tests {
         };
         let session = suggestions(MixSource::Session, None);
         assert_eq!(session["mode"], serde_json::json!("session"));
-        assert!(session["summary"].is_null(), "по сессии LUFS нет — сводки нет");
+        assert!(
+            session["summary"].is_null(),
+            "по сессии LUFS нет — сводки нет"
+        );
         // bounce-форма провода не изменилась (старый клиент читает)
         let bounce = suggestions(
             MixSource::Bounce,
@@ -1186,7 +1253,12 @@ mod tests {
             rejected: 1,
             rate: None,
             manifest_ok: true,
-            per_part: vec![PartStats { part: Part::Bass, total: 2, accepted: 0, rejected: 1 }],
+            per_part: vec![PartStats {
+                part: Part::Bass,
+                total: 2,
+                accepted: 0,
+                rejected: 1,
+            }],
         };
         let v = serde_json::to_value(&s).unwrap();
         assert_eq!(v["total"], serde_json::json!(2));

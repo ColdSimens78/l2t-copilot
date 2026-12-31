@@ -49,7 +49,10 @@ pub fn detect_soundfont() -> Option<PathBuf> {
 }
 
 fn preview_err(message: impl Into<String>) -> CoreError {
-    CoreError::Tool { tool: "render_preview".into(), message: message.into() }
+    CoreError::Tool {
+        tool: "render_preview".into(),
+        message: message.into(),
+    }
 }
 
 /// Отрендерить WAV рядом с .mid (same stem, расширение .wav).
@@ -76,9 +79,11 @@ pub async fn render_preview(mid_path: &Path) -> CoreResult<PathBuf> {
         secs: RENDER_TIMEOUT.as_secs_f64(),
         server_alive: None,
     })?
-    .map_err(|e| preview_err(format!(
-        "fluidsynth не запустился: {e}. apt install fluidsynth?"
-    )))?;
+    .map_err(|e| {
+        preview_err(format!(
+            "fluidsynth не запустился: {e}. apt install fluidsynth?"
+        ))
+    })?;
     if !output.status.success() {
         return Err(preview_err(format!(
             "fluidsynth exit {}: {}",
@@ -105,7 +110,8 @@ mod tests {
             // если системные есть — env не должен их перебивать (буква
             // вердикта: sf3 → sf2 → env)
             assert!(
-                sf.to_str().is_some_and(|s| s == SF3_DEFAULT || s == SF2_DEFAULT),
+                sf.to_str()
+                    .is_some_and(|s| s == SF3_DEFAULT || s == SF2_DEFAULT),
                 "системный SF должен быть дефолтом, а не {sf:?}"
             );
         }
@@ -113,7 +119,9 @@ mod tests {
 
     #[tokio::test]
     async fn missing_mid_is_bounded_error() {
-        let err = render_preview(Path::new("/nonexistent/x.mid")).await.unwrap_err();
+        let err = render_preview(Path::new("/nonexistent/x.mid"))
+            .await
+            .unwrap_err();
         assert!(err.to_string().contains("нет файла"));
     }
 
@@ -136,7 +144,10 @@ mod tests {
         let mut args = serde_json::Map::new();
         args.insert("bpm".into(), serde_json::json!(60));
         args.insert("key".into(), serde_json::json!("A minor"));
-        args.insert("output_path".into(), serde_json::json!(mid.display().to_string()));
+        args.insert(
+            "output_path".into(),
+            serde_json::json!(mid.display().to_string()),
+        );
         server
             .call_json("generate_bassline", args, Duration::from_secs(30))
             .await
@@ -145,7 +156,10 @@ mod tests {
         let _ = std::fs::remove_file(mid.with_extension("wav"));
         let wav = render_preview(&mid).await.expect("рендер баса в WAV");
         assert!(wav.is_file());
-        assert!(std::fs::metadata(&wav).unwrap().len() > 1000, "WAV не пустой");
+        assert!(
+            std::fs::metadata(&wav).unwrap().len() > 1000,
+            "WAV не пустой"
+        );
         // RIFF-магия
         let mut head = [0u8; 4];
         use std::io::Read;
@@ -157,7 +171,9 @@ mod tests {
 
     fn which(bin: &str) -> Option<PathBuf> {
         std::env::var_os("PATH").and_then(|path| {
-            std::env::split_paths(&path).map(|dir| dir.join(bin)).find(|p| p.is_file())
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(bin))
+                .find(|p| p.is_file())
         })
     }
 }

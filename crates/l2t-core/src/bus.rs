@@ -12,11 +12,11 @@
 
 use std::time::Duration;
 
-use rmcp::model::{CallToolRequestParams, JsonObject};
-use rmcp::service::{serve_client, RunningService, RoleClient};
-use rmcp::transport::TokioChildProcess;
 use rmcp::ServiceError;
-use serde_json::{json, Value};
+use rmcp::model::{CallToolRequestParams, JsonObject};
+use rmcp::service::{RoleClient, RunningService, serve_client};
+use rmcp::transport::TokioChildProcess;
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -52,12 +52,10 @@ impl BusServer {
 
         let service = timeout(HANDSHAKE_TIMEOUT, serve_client((), transport))
             .await
-            .map_err(|_| {
-                CoreError::Handshake {
-                    server: config.name.into(),
-                    secs: HANDSHAKE_TIMEOUT.as_secs_f64(),
-                    detail: "сервер не ответил на initialize".into(),
-                }
+            .map_err(|_| CoreError::Handshake {
+                server: config.name.into(),
+                secs: HANDSHAKE_TIMEOUT.as_secs_f64(),
+                detail: "сервер не ответил на initialize".into(),
             })?
             .map_err(|e| CoreError::spawn(config.name, &config.command.display().to_string(), e))?;
 
@@ -111,21 +109,29 @@ impl BusServer {
         if let Some(v) = result.structured_content {
             return Ok(v);
         }
-        let text = first_text(&result.content)
-            .ok_or_else(|| CoreError::EmptyResponse { tool: tool.into(), structured: None })?;
+        let text = first_text(&result.content).ok_or_else(|| CoreError::EmptyResponse {
+            tool: tool.into(),
+            structured: None,
+        })?;
         Ok(serde_json::from_str(&text).unwrap_or(json!({ "raw": text })))
     }
 
     /// Имена инструментов (для `get_bus_state` и авто-инспекта).
     pub async fn tool_names(&self) -> CoreResult<Vec<String>> {
-        self.list_tools_raw().await.map_err(|e| self.transport_error(e))
+        self.list_tools_raw()
+            .await
+            .map_err(|e| self.transport_error(e))
     }
 
     async fn list_tools_raw(&self) -> Result<Vec<String>, ServiceError> {
         // rmcp кэширует tools/list — для pull-семантики инспект-вызовов это
         // и требуется: без курсора ответ консистентен.
         let result = self.service.list_tools(None).await?;
-        Ok(result.tools.into_iter().map(|t| t.name.to_string()).collect())
+        Ok(result
+            .tools
+            .into_iter()
+            .map(|t| t.name.to_string())
+            .collect())
     }
 
     fn transport_error(&self, e: ServiceError) -> CoreError {

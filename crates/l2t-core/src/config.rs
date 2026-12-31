@@ -81,9 +81,12 @@ pub fn resolve_midi_gen() -> ServerConfig {
             name: "midi-gen",
             command: midi_gen_fallback_py(),
             args: vec!["-m".into(), "mcp_servers.midi_gen.server".into()],
-            env: [("PYTHONPATH".to_string(), midi_gen_pythonpath().display().to_string())]
-                .into_iter()
-                .collect(),
+            env: [(
+                "PYTHONPATH".to_string(),
+                midi_gen_pythonpath().display().to_string(),
+            )]
+            .into_iter()
+            .collect(),
         }
     }
 }
@@ -134,8 +137,9 @@ pub fn resolve_soundcraft_workspace() -> PathBuf {
 /// env L2T_SOUNDCRAFT_WORKSPACE (по умолчанию ~/music-workspace); бинарь —
 /// L2T_SOUNDCRAFT.
 pub fn resolve_soundcraft() -> ServerConfig {
-    let command =
-        env::var_os("L2T_SOUNDCRAFT").map(PathBuf::from).unwrap_or_else(soundcraft_bin);
+    let command = env::var_os("L2T_SOUNDCRAFT")
+        .map(PathBuf::from)
+        .unwrap_or_else(soundcraft_bin);
     let ws = resolve_soundcraft_workspace().display().to_string();
     ServerConfig {
         name: "soundcraft",
@@ -221,7 +225,10 @@ mod tests {
     fn soundcraft_preset_starts_without_demo() {
         let cfg = resolve_soundcraft();
         assert_eq!(cfg.name, "soundcraft");
-        assert!(!cfg.args.iter().any(|a| a == "--demo"), "рабочая сессия, не --demo");
+        assert!(
+            !cfg.args.iter().any(|a| a == "--demo"),
+            "рабочая сессия, не --demo"
+        );
         let ws = resolve_soundcraft_workspace().display().to_string();
         let roots: Vec<_> = cfg
             .args
@@ -229,7 +236,11 @@ mod tests {
             .filter(|w| w[0].starts_with("--automation-"))
             .map(|w| w[1].clone())
             .collect();
-        assert_eq!(roots, vec![ws.clone(), ws], "read-root и write-root = workspace");
+        assert_eq!(
+            roots,
+            vec![ws.clone(), ws],
+            "read-root и write-root = workspace"
+        );
     }
 
     #[test]

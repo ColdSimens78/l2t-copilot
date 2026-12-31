@@ -15,9 +15,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rmcp::model::{CallToolRequestParams, ContentBlock};
-use rmcp::service::{serve_client, RunningService, RoleClient};
+use rmcp::service::{RoleClient, RunningService, serve_client};
 use rmcp::transport::TokioChildProcess;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -26,11 +26,13 @@ const CALL: Duration = Duration::from_secs(90);
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let bin =
-        std::env::var("L2T_SOUNDCRAFT").unwrap_or_else(|_| l2t_core::config::soundcraft_bin().display().to_string());
-    let ws = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| l2t_core::config::soundcraft_workspace().display().to_string());
+    let bin = std::env::var("L2T_SOUNDCRAFT")
+        .unwrap_or_else(|_| l2t_core::config::soundcraft_bin().display().to_string());
+    let ws = std::env::args().nth(1).unwrap_or_else(|| {
+        l2t_core::config::soundcraft_workspace()
+            .display()
+            .to_string()
+    });
     let ws_path = Path::new(&ws).canonicalize()?;
     let mid = ws_path.join("bass_am90.mid");
     if !mid.is_file() {
@@ -62,7 +64,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tools = service.list_tools(None).await?;
     println!(
         "tools={}",
-        tools.tools.iter().map(|t| t.name.to_string()).collect::<Vec<_>>().join(",")
+        tools
+            .tools
+            .iter()
+            .map(|t| t.name.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
     );
 
     // --- 1. session.inspect full (execute; fallback на прямой tool) ---
@@ -77,13 +84,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(r) => r,
         Err(e) => {
             eprintln!("[execute session.inspect не удался: {e} → inspect_session]");
-            call(&service, "inspect_session", json!({"detail": "full"}), "inspect_session").await?
+            call(
+                &service,
+                "inspect_session",
+                json!({"detail": "full"}),
+                "inspect_session",
+            )
+            .await?
         }
     };
     println!(
         "session.inspect_ms={} keys={:?}",
         ms.as_millis(),
-        v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()
+        v.as_object()
+            .map(|o| o.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
     );
 
     // --- 2. event.tempo 90 ---
@@ -104,7 +119,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "file.import_midi",
     )
     .await?;
-    println!("file.import_midi_ms={} result={}", ms.as_millis(), compact(&v, 260));
+    println!(
+        "file.import_midi_ms={} result={}",
+        ms.as_millis(),
+        compact(&v, 260)
+    );
 
     // --- 4. file.bounce_mix → WAV + LUFS ---
     let bounce = ws_path.join("bounce_am90.wav");
@@ -129,7 +148,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await?
         }
     };
-    println!("file.bounce_mix_ms={} result={}", ms.as_millis(), compact(&v, 260));
+    println!(
+        "file.bounce_mix_ms={} result={}",
+        ms.as_millis(),
+        compact(&v, 260)
+    );
     let wav_ok = bounce.is_file();
     println!(
         "wav_exists={wav_ok} size={}",
@@ -147,7 +170,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "new_session",
     )
     .await?;
-    println!("new_session_ms={} result={}", ms.as_millis(), compact(&v, 160));
+    println!(
+        "new_session_ms={} result={}",
+        ms.as_millis(),
+        compact(&v, 160)
+    );
 
     let (ms, v) = call(
         &service,
@@ -165,7 +192,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "save_session",
     )
     .await?;
-    println!("save_session_ms={} result={}", ms.as_millis(), compact(&v, 160));
+    println!(
+        "save_session_ms={} result={}",
+        ms.as_millis(),
+        compact(&v, 160)
+    );
     println!(
         "session_file_exists={} size={}",
         fresh.is_file(),
@@ -179,11 +210,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "open_session",
     )
     .await?;
-    println!("open_session_ms={} result={}", ms.as_millis(), compact(&v, 160));
+    println!(
+        "open_session_ms={} result={}",
+        ms.as_millis(),
+        compact(&v, 160)
+    );
 
     // после reopen: темп-карта сохраняется (tempo = МАССИВ событий [{bpm,tick}]);
     // имя сессии при open = стем файла (аргумент new_session — транзиентный)
-    let (_, v) = call(&service, "inspect_session", json!({"detail": "full"}), "inspect(reopen)").await?;
+    let (_, v) = call(
+        &service,
+        "inspect_session",
+        json!({"detail": "full"}),
+        "inspect(reopen)",
+    )
+    .await?;
     let (name, tempo) = (
         v.get("name").and_then(Value::as_str).unwrap_or("?"),
         v.get("tempo")
@@ -192,8 +233,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .and_then(|e| e.get("bpm"))
             .and_then(Value::as_f64),
     );
-    println!("reopen_name={name} reopen_tempo={tempo:?} tracks={}",
-        v.get("tracks").and_then(Value::as_array).map(|a| a.len()).unwrap_or(0));
+    println!(
+        "reopen_name={name} reopen_tempo={tempo:?} tracks={}",
+        v.get("tracks")
+            .and_then(Value::as_array)
+            .map(|a| a.len())
+            .unwrap_or(0)
+    );
 
     // --- сводка для отчёта ---
     println!("cold_start_sec={:.2}", cold_start.as_secs_f64());
@@ -214,8 +260,8 @@ async fn call(
     label: &str,
 ) -> Result<(Duration, Value), String> {
     let t = Instant::now();
-    let params =
-        CallToolRequestParams::new(name.to_string()).with_arguments(args.as_object().cloned().unwrap_or_default());
+    let params = CallToolRequestParams::new(name.to_string())
+        .with_arguments(args.as_object().cloned().unwrap_or_default());
     let res = timeout(CALL, service.call_tool(params)).await;
     let ms = t.elapsed();
     match res {
@@ -224,11 +270,16 @@ async fn call(
         Ok(Ok(result)) => {
             if result.is_error.unwrap_or(false) {
                 let text = first_text(&result.content).unwrap_or_default();
-                Err(format!("{label}: isError — {}", text.chars().take(200).collect::<String>()))
+                Err(format!(
+                    "{label}: isError — {}",
+                    text.chars().take(200).collect::<String>()
+                ))
             } else {
                 let v = result
                     .structured_content
-                    .or_else(|| first_text(&result.content).and_then(|t| serde_json::from_str(&t).ok()))
+                    .or_else(|| {
+                        first_text(&result.content).and_then(|t| serde_json::from_str(&t).ok())
+                    })
                     .unwrap_or(Value::Null);
                 Ok((ms, v))
             }

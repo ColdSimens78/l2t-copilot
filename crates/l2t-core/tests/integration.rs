@@ -9,18 +9,22 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use l2t_core::CockpitCore;
 use l2t_core::bus::BusServer;
-use l2t_core::config::{resolve_audio_analyzer, resolve_midi_gen, resolve_soundcraft, ServerConfig};
+use l2t_core::config::{
+    ServerConfig, resolve_audio_analyzer, resolve_midi_gen, resolve_soundcraft,
+};
 use l2t_core::contract::{
-    InsertPluginInput, LoudnessSource, MasterSubject, MasteringApplied, MasteringVerdict,
-    MasterTarget, MixProposalKind, Part, SuggestionStatus, APPLE_LUFS, SPOTIFY_LUFS,
+    APPLE_LUFS, InsertPluginInput, LoudnessSource, MasterSubject, MasterTarget, MasteringApplied,
+    MasteringVerdict, MixProposalKind, Part, SPOTIFY_LUFS, SuggestionStatus,
 };
 use l2t_core::error::CoreError;
-use l2t_core::CockpitCore;
 use serde_json::json;
 
 fn fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
 }
 
 fn mock_config() -> Option<ServerConfig> {
@@ -63,9 +67,14 @@ async fn timeout_triggers_auto_inspect_server_alive() {
         eprintln!("SKIP: python3 не найден");
         return;
     };
-    let server = BusServer::connect(cfg).await.expect("mock должен подняться");
+    let server = BusServer::connect(cfg)
+        .await
+        .expect("mock должен подняться");
 
-    let ok = server.call_json("echo_ok", args(json!({})), Duration::from_secs(5)).await.unwrap();
+    let ok = server
+        .call_json("echo_ok", args(json!({})), Duration::from_secs(5))
+        .await
+        .unwrap();
     assert_eq!(ok, json!({"ok": true}));
 
     // sleep_forever: per-call таймаут 500 мс → авто-инспект → сервер ЖИВ
@@ -74,7 +83,12 @@ async fn timeout_triggers_auto_inspect_server_alive() {
         .await
         .expect_err("должен быть таймаут");
     match &err {
-        CoreError::Timeout { server_alive: Some(true), tool, secs, .. } => {
+        CoreError::Timeout {
+            server_alive: Some(true),
+            tool,
+            secs,
+            ..
+        } => {
             assert_eq!(tool, "sleep_forever");
             assert!(*secs < 5.0);
         }
@@ -82,7 +96,10 @@ async fn timeout_triggers_auto_inspect_server_alive() {
     }
 
     // после таймаута сервер продолжает отвечать (таймаут ≠ отказ)
-    let ok = server.call_json("echo_ok", args(json!({})), Duration::from_secs(5)).await.unwrap();
+    let ok = server
+        .call_json("echo_ok", args(json!({})), Duration::from_secs(5))
+        .await
+        .unwrap();
     assert_eq!(ok, json!({"ok": true}));
     server.shutdown().await;
 }
@@ -138,16 +155,31 @@ async fn generate_part_produces_contract_suggestion() {
     assert_eq!(s1.status, SuggestionStatus::Generated);
     assert_eq!(s1.source_tool, "midi-gen.generate_bassline");
     assert!(s1.confidence > 0.0);
-    assert_eq!(s1.notes.iter().map(|n| n.note).collect::<Vec<_>>(), vec![45, 52, 57, 48]);
-    assert_eq!(s1.notes.iter().map(|n| n.start).collect::<Vec<_>>(), vec![0, 480, 960, 1440]);
-    assert_eq!(s1.notes.iter().map(|n| n.channel).collect::<Vec<_>>(), vec![0; 4]);
+    assert_eq!(
+        s1.notes.iter().map(|n| n.note).collect::<Vec<_>>(),
+        vec![45, 52, 57, 48]
+    );
+    assert_eq!(
+        s1.notes.iter().map(|n| n.start).collect::<Vec<_>>(),
+        vec![0, 480, 960, 1440]
+    );
+    assert_eq!(
+        s1.notes.iter().map(|n| n.channel).collect::<Vec<_>>(),
+        vec![0; 4]
+    );
     let file1 = staging.join("bass_v1.mid");
     assert!(file1.is_file(), "стейджинг-артефакт по контракту");
     // C2 (v0.2): превью по конвенции — если fluidsynth+SF на месте
-    if std::process::Command::new("fluidsynth").arg("--version").output().is_ok()
+    if std::process::Command::new("fluidsynth")
+        .arg("--version")
+        .output()
+        .is_ok()
         && l2t_core::preview::detect_soundfont().is_some()
     {
-        assert!(staging.join("bass_v1.wav").is_file(), "превью-WAV по конвенции C2");
+        assert!(
+            staging.join("bass_v1.wav").is_file(),
+            "превью-WAV по конвенции C2"
+        );
     }
 
     // v2: regenerate с diff-параметром — стиль меняется, версия растёт
@@ -162,7 +194,10 @@ async fn generate_part_produces_contract_suggestion() {
 
     // reject текущей версии → manifest + статус
     core.reject_part(Part::Bass, 2).expect("reject");
-    assert_eq!(core.suggestion(Part::Bass).unwrap().status, SuggestionStatus::Rejected);
+    assert_eq!(
+        core.suggestion(Part::Bass).unwrap().status,
+        SuggestionStatus::Rejected
+    );
     let manifest: serde_json::Value =
         serde_json::from_slice(&std::fs::read(staging.join("manifest.json")).unwrap()).unwrap();
     // ManifestRecord: полный снимок suggestion + решение
@@ -185,7 +220,10 @@ async fn generate_part_produces_contract_suggestion() {
 
     // журнал шины накопился (для события bus_log)
     let log = core.take_bus_log();
-    assert!(log.iter().any(|e| e.command == "generate_part" && e.status.is_ok()));
+    assert!(
+        log.iter()
+            .any(|e| e.command == "generate_part" && e.status.is_ok())
+    );
     core.shutdown().await;
 }
 
@@ -259,7 +297,8 @@ fn write_pcm16_wav(path: &Path, data: &[u8]) {
     let sr = 44100u32;
     let mut f = std::fs::File::create(path).unwrap();
     f.write_all(b"RIFF").unwrap();
-    f.write_all(&(36 + data.len() as u32).to_le_bytes()).unwrap();
+    f.write_all(&(36 + data.len() as u32).to_le_bytes())
+        .unwrap();
     f.write_all(b"WAVEfmt ").unwrap();
     f.write_all(&16u32.to_le_bytes()).unwrap();
     f.write_all(&1u16.to_le_bytes()).unwrap();
@@ -283,7 +322,10 @@ fn tempfile_staging(tag: &str) -> PathBuf {
 async fn analyze_loop_returns_xray_report_and_self_check() {
     let an_cfg = resolve_audio_analyzer();
     if !an_cfg.command.is_file() {
-        eprintln!("SKIP: audio-analyzer не найден ({})", an_cfg.command.display());
+        eprintln!(
+            "SKIP: audio-analyzer не найден ({})",
+            an_cfg.command.display()
+        );
         return;
     }
     let broken_midi = ServerConfig {
@@ -314,7 +356,10 @@ async fn analyze_loop_returns_xray_report_and_self_check() {
     assert!((check.lufs_delta - 0.0).abs() < 0.05);
 
     // C5 (v0.2): копия в staging/loops и анализ копии
-    let xray2 = core.analyze_loop_copied(&wav).await.expect("analyze_loop_copied");
+    let xray2 = core
+        .analyze_loop_copied(&wav)
+        .await
+        .expect("analyze_loop_copied");
     assert!((xray2.bpm - xray.bpm).abs() < 0.01);
     let loops: Vec<_> = std::fs::read_dir(core.staging_dir().join("loops"))
         .expect("staging/loops существует")
@@ -324,12 +369,19 @@ async fn analyze_loop_returns_xray_report_and_self_check() {
 
     // контрактный get_bus_state: хоста нет — engine down, поля пустые
     let state = core.get_bus_state().await;
-    assert_eq!(serde_json::to_value(&state).unwrap()["engine"], json!("down"));
+    assert_eq!(
+        serde_json::to_value(&state).unwrap()["engine"],
+        json!("down")
+    );
 
     // а слоты шины видит и внутренний снимок get_mcp_slots
     let slots = core.get_mcp_slots().await;
-    let an = slots["servers"].as_array().unwrap().iter()
-        .find(|s| s["slot"] == json!("audio-analyzer")).unwrap();
+    let an = slots["servers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["slot"] == json!("audio-analyzer"))
+        .unwrap();
     assert_eq!(an["alive"], json!(true));
     core.shutdown().await;
 }
@@ -368,7 +420,10 @@ async fn mix_facades_echo_engine_forms_on_mock() {
     assert_eq!(res["echo"]["params"], json!({"tracks": [1, 2], "db": -3.5}));
     assert_eq!(res["tracks"], json!(2));
 
-    let res = core.mix_volume(None, None, Some(1.5)).await.expect("mix_volume delta");
+    let res = core
+        .mix_volume(None, None, Some(1.5))
+        .await
+        .expect("mix_volume delta");
     assert_eq!(
         res["echo"]["params"],
         json!({"delta_db": 1.5}),
@@ -376,13 +431,22 @@ async fn mix_facades_echo_engine_forms_on_mock() {
     );
 
     // R8: дельта клампится до ±24 — echo движка показывает фактическую
-    let res = core.mix_volume(None, None, Some(30.0)).await.expect("delta clamp up");
+    let res = core
+        .mix_volume(None, None, Some(30.0))
+        .await
+        .expect("delta clamp up");
     assert_eq!(res["echo"]["params"], json!({"delta_db": 24.0}));
-    let res = core.mix_volume(None, None, Some(-100.0)).await.expect("delta clamp down");
+    let res = core
+        .mix_volume(None, None, Some(-100.0))
+        .await
+        .expect("delta clamp down");
     assert_eq!(res["echo"]["params"], json!({"delta_db": -24.0}));
 
     // валидация: ровно одно из db/delta_db, диапазон db, диапазон pan
-    let err = core.mix_volume(None, Some(-3.0), Some(1.0)).await.unwrap_err();
+    let err = core
+        .mix_volume(None, Some(-3.0), Some(1.0))
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("ровно одно"), "got: {err}");
     let err = core.mix_volume(None, Some(20.0), None).await.unwrap_err();
     assert!(err.to_string().contains("−144..12"), "got: {err}");
@@ -442,10 +506,13 @@ async fn mix_snapshot_and_bus_state_carry_levels_on_mock() {
         args: vec![],
         env: HashMap::new(),
     };
-    let mut core = CockpitCore::connect_in(broken_an, broken_midi, tempfile_staging("mixsnap")).await;
+    let mut core =
+        CockpitCore::connect_in(broken_an, broken_midi, tempfile_staging("mixsnap")).await;
     core.attach_engine(cfg).await.expect("мок-движок");
 
-    core.mix_volume(Some(&[1]), Some(-9.5), None).await.expect("volume");
+    core.mix_volume(Some(&[1]), Some(-9.5), None)
+        .await
+        .expect("volume");
     core.mix_mute(Some(&[2]), true).await.expect("mute");
 
     let snap = core.mix_snapshot().await;
@@ -455,7 +522,10 @@ async fn mix_snapshot_and_bus_state_carry_levels_on_mock() {
     assert_eq!(bass["volume_db"], json!(-9.5));
     assert_eq!(bass["pan"], json!([0.0]), "моно-пан — массив со значением");
     assert_eq!(bass["mute"], json!(false));
-    let chords = tracks.iter().find(|t| t["name"] == json!("Chords")).unwrap();
+    let chords = tracks
+        .iter()
+        .find(|t| t["name"] == json!("Chords"))
+        .unwrap();
     assert_eq!(chords["mute"], json!(true));
     assert_eq!(chords["solo"], json!(false));
 
@@ -483,7 +553,10 @@ async fn mix_snapshot_and_bus_state_carry_levels_on_mock() {
 async fn full_pipeline_on_ratified_engine() {
     let engine_cfg = resolve_soundcraft();
     if !engine_cfg.command.is_file() {
-        eprintln!("SKIP: soundcraft-cli не найден ({})", engine_cfg.command.display());
+        eprintln!(
+            "SKIP: soundcraft-cli не найден ({})",
+            engine_cfg.command.display()
+        );
         return;
     }
     let an_cfg = resolve_audio_analyzer();
@@ -501,19 +574,27 @@ async fn full_pipeline_on_ratified_engine() {
         name: "soundcraft",
         command: engine_cfg.command,
         args: vec![
-            "mcp".into(), "--demo".into(),
-            "--automation-read-root".into(), ws.clone(),
-            "--automation-write-root".into(), ws.clone(),
+            "mcp".into(),
+            "--demo".into(),
+            "--automation-read-root".into(),
+            ws.clone(),
+            "--automation-write-root".into(),
+            ws.clone(),
         ],
         env: HashMap::new(),
     };
 
     let mg_cfg = resolve_midi_gen();
     let mut core = CockpitCore::connect_in(an_cfg, mg_cfg, staging.clone()).await;
-    core.attach_engine(engine_cfg).await.expect("движок подключается");
+    core.attach_engine(engine_cfg)
+        .await
+        .expect("движок подключается");
 
     // adopt_loop: BPM+key маркер в сессию (критерий: {tempo, marker})
-    let adopt = core.adopt_loop(90.0, "A minor", "examples/loop.wav").await.expect("adopt_loop");
+    let adopt = core
+        .adopt_loop(90.0, "A minor", "examples/loop.wav")
+        .await
+        .expect("adopt_loop");
     assert_eq!(adopt.tempo, 90.0);
     assert_eq!(adopt.marker, "Key: A minor");
 
@@ -527,10 +608,16 @@ async fn full_pipeline_on_ratified_engine() {
 
     // generate + accept: импорт партии в сессию движка
     let s = core
-        .generate_part(Part::Bass, json!({"bpm": 90, "key": "A minor", "style": "syncopated"}))
+        .generate_part(
+            Part::Bass,
+            json!({"bpm": 90, "key": "A minor", "style": "syncopated"}),
+        )
         .await
         .expect("generate bass");
-    let acc = core.accept_part(Part::Bass, s.version).await.expect("accept → import");
+    let acc = core
+        .accept_part(Part::Bass, s.version)
+        .await
+        .expect("accept → import");
     assert!(!acc.imported_tracks.is_empty(), "имена треков из движка");
     assert_eq!(
         core.suggestion(Part::Bass).unwrap().status,
@@ -538,13 +625,14 @@ async fn full_pipeline_on_ratified_engine() {
     );
     // манифест: решение logged
     let records = l2t_core::staging::staging_read(&staging);
-    assert_eq!(records.last().unwrap().decision, Some(SuggestionStatus::Accepted));
+    assert_eq!(
+        records.last().unwrap().decision,
+        Some(SuggestionStatus::Accepted)
+    );
 
     // bounce движком (та же операция, что зовёт accept-контур Self-Check)
     let bounce = staging.join("bounce_am90.wav");
-    let engine = core
-        .get_mcp_slots()
-        .await; // прогрев — снимок шины должен показать движок живым
+    let engine = core.get_mcp_slots().await; // прогрев — снимок шины должен показать движок живым
     let _ = engine;
     // bounce движком через engine-слот ядра (ядро оркестрирует — правило №5)
     let bounce_res = core.bounce_engine(&bounce).await.expect("bounce движком");
@@ -665,7 +753,10 @@ async fn export_track_hits_mastering_target_on_demo_session() {
         .await
         .expect("export apple (точный гейн)");
     assert!(apple.is_file());
-    let m = res_apple.mastering.as_ref().expect("блок mastering при цели");
+    let m = res_apple
+        .mastering
+        .as_ref()
+        .expect("блок mastering при цели");
     assert_eq!(
         (m.applied, m.measured_by),
         (MasteringApplied::Gain, LoudnessSource::Analyzer)
@@ -748,14 +839,20 @@ async fn export_track_hits_mastering_target_on_demo_session() {
     // гейн сходится с эталоном (критерий |bounce − loop| < 1.5)
     let quiet_loop = ws.join("quiet-loop.wav");
     write_sine_wav_amp(&quiet_loop, 6000.0);
-    let loop_ref = core.analyze_loop(&quiet_loop).await.expect("X-Ray тихого лупа");
+    let loop_ref = core
+        .analyze_loop(&quiet_loop)
+        .await
+        .expect("X-Ray тихого лупа");
     let loop_out = export_dir.join("loop-match.wav");
     let res_loop = core
         .export_track(Some(&loop_out), MasterTarget::Loop)
         .await
         .expect("export с target loop");
     assert!(loop_out.is_file());
-    let m = res_loop.mastering.as_ref().expect("блок mastering при цели");
+    let m = res_loop
+        .mastering
+        .as_ref()
+        .expect("блок mastering при цели");
     assert_eq!(
         (m.applied, m.measured_by, m.target_lufs),
         (
@@ -776,19 +873,21 @@ async fn export_track_hits_mastering_target_on_demo_session() {
     // normalize-потолок и честный below_target
     let loud_loop = ws.join("loud-loop.wav");
     write_sine_wav(&loud_loop);
-    core.analyze_loop(&loud_loop).await.expect("X-Ray громкого лупа");
+    core.analyze_loop(&loud_loop)
+        .await
+        .expect("X-Ray громкого лупа");
     let clamped = export_dir.join("loop-clamped.wav");
     let res_clamped = core
         .export_track(Some(&clamped), MasterTarget::Loop)
         .await
         .expect("export с target loop (clamp)");
-    let m = res_clamped.mastering.as_ref().expect("блок mastering при цели");
+    let m = res_clamped
+        .mastering
+        .as_ref()
+        .expect("блок mastering при цели");
     assert_eq!(
         (m.applied, m.verdict),
-        (
-            MasteringApplied::Normalized,
-            MasteringVerdict::BelowTarget
-        ),
+        (MasteringApplied::Normalized, MasteringVerdict::BelowTarget),
         "запаса до громкости лупа не хватает: {m:?}"
     );
     assert!(
@@ -829,7 +928,6 @@ async fn export_track_hits_mastering_target_on_demo_session() {
     );
     core.shutdown().await;
 }
-
 
 // ------------------------------------------------------------- R1 ----
 
@@ -899,7 +997,10 @@ async fn self_check_copies_outside_workspace_bounce() {
     // файл кладём в /var/tmp — он не начинается с workspace-пути
     let outside = std::path::PathBuf::from("/var/tmp/l2t-r5-outside-bounce.wav");
     write_sine_wav(&outside);
-    let check = core.run_self_check(&outside).await.expect("self-check на копии");
+    let check = core
+        .run_self_check(&outside)
+        .await
+        .expect("self-check на копии");
     assert_eq!(check.verdict, "ok", "тот же сигнал — тривиально ok");
 
     // копия появилась в staging/loops, а оригинал остался на месте
@@ -953,7 +1054,8 @@ async fn mix_suggest_checks_engine_before_analysis() {
 
 // ------------------------------------------ Acceptance + Mix (v0.3) ----
 
-fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {    l2t_core::contract::Suggestion {
+fn mk_sug(version: u64, part: Part) -> l2t_core::contract::Suggestion {
+    l2t_core::contract::Suggestion {
         version,
         part,
         notes: vec![],
@@ -977,8 +1079,12 @@ async fn acceptance_stats_aggregate_and_empty() {
     let staging = std::env::temp_dir().join("l2t-acc-stats");
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging).unwrap();
-    let core =
-        CockpitCore::connect_in(broken("audio-analyzer"), broken("midi-gen"), staging.clone()).await;
+    let core = CockpitCore::connect_in(
+        broken("audio-analyzer"),
+        broken("midi-gen"),
+        staging.clone(),
+    )
+    .await;
 
     let s0 = core.get_acceptance_stats();
     assert_eq!(s0.total, 0);
@@ -993,26 +1099,19 @@ async fn acceptance_stats_aggregate_and_empty() {
     l2t_core::staging::staging_append(&staging, &mk_sug(2, Part::Bass)).unwrap();
     l2t_core::staging::staging_log_decision(&staging, Part::Bass, 1, SuggestionStatus::Accepted)
         .unwrap();
-    l2t_core::staging::staging_log_decision(
-        &staging,
-        Part::Chords,
-        1,
-        SuggestionStatus::Accepted,
-    )
-    .unwrap();
-    l2t_core::staging::staging_log_decision(
-        &staging,
-        Part::Drums,
-        1,
-        SuggestionStatus::Rejected,
-    )
-    .unwrap();
+    l2t_core::staging::staging_log_decision(&staging, Part::Chords, 1, SuggestionStatus::Accepted)
+        .unwrap();
+    l2t_core::staging::staging_log_decision(&staging, Part::Drums, 1, SuggestionStatus::Rejected)
+        .unwrap();
 
     let s = core.get_acceptance_stats();
     assert!(s.manifest_ok, "пустой манифест — легальное пусто (R4)");
     assert_eq!(s.total, 4);
     assert_eq!(s.accepted, 2);
-    assert_eq!(s.rejected, 1, "R3: rejected самосогласован (decided = acc + rej)");
+    assert_eq!(
+        s.rejected, 1,
+        "R3: rejected самосогласован (decided = acc + rej)"
+    );
     assert_eq!(s.rate, Some(0.6667), "2 из 3 решённых");
     let bass = s.per_part.iter().find(|p| p.part == Part::Bass).unwrap();
     assert_eq!((bass.total, bass.accepted, bass.rejected), (2, 1, 0));
@@ -1022,7 +1121,10 @@ async fn acceptance_stats_aggregate_and_empty() {
     // R4: битый манифест отличим от пустого — manifest_ok: false
     std::fs::write(staging.join("manifest.json"), b"{broken").unwrap();
     let broken_stats = core.get_acceptance_stats();
-    assert!(!broken_stats.manifest_ok, "битый манифест — error-состояние панели");
+    assert!(
+        !broken_stats.manifest_ok,
+        "битый манифест — error-состояние панели"
+    );
     assert_eq!(broken_stats.total, 0);
     core.shutdown().await;
 }
@@ -1068,7 +1170,10 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+    assert!(
+        !core.get_bus_state().await.tracks.is_empty(),
+        "демо не загрузилась"
+    );
 
     // эталон — тихий синус (−15.5 LUFS); демо тише его на ~3.9 дБ
     let quiet = ws.join("quiet-loop.wav");
@@ -1115,7 +1220,11 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
     let res2 = core.apply_mix(std::slice::from_ref(&link)).await;
     assert!(res2.applied.is_empty());
     assert_eq!(res2.failed.len(), 1);
-    assert!(res2.failed[0].error.contains("не применяется"), "{:?}", res2.failed);
+    assert!(
+        res2.failed[0].error.contains("не применяется"),
+        "{:?}",
+        res2.failed
+    );
 
     // apply: громкость мастера вырастает ровно на дельту
     let res = core.apply_mix(std::slice::from_ref(gain)).await;
@@ -1136,7 +1245,6 @@ async fn mix_suggest_and_apply_on_standalone_engine() {
     );
     core.shutdown().await;
 }
-
 
 /// R7: suggest → ручное изменение микса → apply старых предложений —
 /// bounded-отказ «снимок устарел»; предложение без fingerprint (старый
@@ -1194,7 +1302,10 @@ async fn apply_mix_rejects_stale_proposals() {
         .find(|p| p.kind == MixProposalKind::GainBalance)
         .expect("гейн-предложение")
         .clone();
-    assert!(gain.fingerprint.is_some(), "suggest обязан ставить отпечаток (R7)");
+    assert!(
+        gain.fingerprint.is_some(),
+        "suggest обязан ставить отпечаток (R7)"
+    );
 
     // ручное изменение микса после suggest (имитация рук в SoundCraft)
     core.mix_volume(Some(&[gain.target.track_id]), None, Some(0.5))
@@ -1225,11 +1336,14 @@ async fn apply_mix_rejects_stale_proposals() {
         .find(|p| p.kind == MixProposalKind::GainBalance)
     {
         let res2 = core.apply_mix(std::slice::from_ref(p)).await;
-        assert!(res2.failed.is_empty(), "свежее применяется: {:?}", res2.failed);
+        assert!(
+            res2.failed.is_empty(),
+            "свежее применяется: {:?}",
+            res2.failed
+        );
     }
     core.shutdown().await;
 }
-
 
 /// R14: после рестарта suggestions восстанавливаются из манифеста —
 /// нумерация продолжается (generate даёт v3 после v1/v2), regenerate
@@ -1257,18 +1371,17 @@ async fn suggestions_restore_and_version_continuation() {
     l2t_core::staging::staging_log_decision(&staging, Part::Bass, 1, SuggestionStatus::Accepted)
         .unwrap();
     l2t_core::staging::staging_append(&staging, &mk_sug(1, Part::Chords)).unwrap();
-    l2t_core::staging::staging_log_decision(
-        &staging,
-        Part::Chords,
-        1,
-        SuggestionStatus::Rejected,
-    )
-    .unwrap();
+    l2t_core::staging::staging_log_decision(&staging, Part::Chords, 1, SuggestionStatus::Rejected)
+        .unwrap();
 
     // «рестарт»: новое ядро на том же staging
-    let mut core = CockpitCore::connect_in(broken_an.clone(), mg_cfg.clone(), staging.clone()).await;
+    let mut core =
+        CockpitCore::connect_in(broken_an.clone(), mg_cfg.clone(), staging.clone()).await;
     let restored = core.suggestion(Part::Bass).expect("bass восстановлен");
-    assert_eq!((restored.version, restored.status), (1, SuggestionStatus::Accepted));
+    assert_eq!(
+        (restored.version, restored.status),
+        (1, SuggestionStatus::Accepted)
+    );
     let chords = core.suggestion(Part::Chords).expect("chords восстановлен");
     assert_eq!(chords.status, SuggestionStatus::Rejected);
 
@@ -1288,17 +1401,13 @@ async fn suggestions_restore_and_version_continuation() {
     assert_eq!(s3.version, 3);
 
     // restore не подменяет решение: accept на не-текущей версии — bounded
-    let err = core
-        .accept_part(Part::Bass, 1)
-        .await
-        .unwrap_err();
+    let err = core.accept_part(Part::Bass, 1).await.unwrap_err();
     assert!(
         !err.to_string().contains("нет предложения"),
         "предложение восстановлено: {err}"
     );
     core.shutdown().await;
 }
-
 
 /// C11: эталон лупа переживает рестарт ядра — analyze_loop пишет
 /// loop_ref в staging, новый CockpitCore на том же staging читает его;
@@ -1317,7 +1426,8 @@ async fn loop_reference_persists_across_core_restart() {
         env: HashMap::new(),
     };
     let staging = tempfile_staging("c11");
-    let mut core = CockpitCore::connect_in(an_cfg.clone(), broken_midi.clone(), staging.clone()).await;
+    let mut core =
+        CockpitCore::connect_in(an_cfg.clone(), broken_midi.clone(), staging.clone()).await;
 
     // до анализа — эталона нет
     assert!(core.loop_reference().is_none(), "свежее ядро без эталона");
@@ -1335,7 +1445,6 @@ async fn loop_reference_persists_across_core_restart() {
     assert_eq!(ref2.loop_path, ref1.loop_path);
     core2.shutdown().await;
 }
-
 
 /// C9: свои дорожки из окна — import_mid/import_audio принимают путь
 /// ВНЕ workspace (правило №1: копия в staging/imports), движок добавляет
@@ -1387,7 +1496,10 @@ async fn import_track_passthrough_copies_outside_files() {
     )
     .await;
     core.attach_engine(engine_cfg).await.expect("движок");
-    assert!(core.get_bus_state().await.tracks.is_empty(), "пустая сессия");
+    assert!(
+        core.get_bus_state().await.tracks.is_empty(),
+        "пустая сессия"
+    );
 
     // свои файлы ВНЕ workspace (staging.parent() = /tmp, /var/tmp — снаружи)
     let outside_dir = std::path::PathBuf::from("/var/tmp");
@@ -1466,7 +1578,6 @@ async fn import_track_passthrough_copies_outside_files() {
     core.shutdown().await;
 }
 
-
 /// C10: mix_suggest_session без bounce — карточки из живого снимка:
 /// mute трека отражается предложением сразу, эталон-нет → bounded.
 #[tokio::test]
@@ -1504,12 +1615,18 @@ async fn mix_suggest_session_reflects_live_session() {
 
     // эталон-нет (анализатора нет, analyze_loop не звался) — bounded
     let err = core.mix_suggest_session().await.unwrap_err();
-    assert!(err.to_string().contains("эталон сессии окна не хранится"), "got: {err}");
+    assert!(
+        err.to_string().contains("эталон сессии окна не хранится"),
+        "got: {err}"
+    );
 
     // C11: пишем loop_ref вручную (симуляция «луп анализировали вчера»)
     // — предусловие снято без bounce и без анализатора
     l2t_core::staging::loop_ref_write(&ws.join("staging"), "/ws/loop.wav").unwrap();
-    let sug = core.mix_suggest_session().await.expect("session suggestions");
+    let sug = core
+        .mix_suggest_session()
+        .await
+        .expect("session suggestions");
     assert_eq!(sug.mode, l2t_core::contract::MixSource::Session);
     assert!(sug.summary.is_none(), "по сессии LUFS нет — сводки нет");
     assert!(sug.suggestions.is_empty(), "пустая сессия — пусто честно");
@@ -1524,10 +1641,14 @@ async fn mix_suggest_session_reflects_live_session() {
 
     // mute трека отражается диагностикой без bounce
     core.mix_mute(Some(&[track_id]), true).await.expect("mute");
-    let sug2 = core.mix_suggest_session().await.expect("session после mute");
+    let sug2 = core
+        .mix_suggest_session()
+        .await
+        .expect("session после mute");
     assert!(
-        sug2.suggestions.iter().any(|p| p.kind == MixProposalKind::MuteCheck
-            && p.target.track_id == track_id),
+        sug2.suggestions
+            .iter()
+            .any(|p| p.kind == MixProposalKind::MuteCheck && p.target.track_id == track_id),
         "mute-диагностика: {sug2:?}"
     );
     // отпечаток R7 на карточках сессии
@@ -1536,16 +1657,22 @@ async fn mix_suggest_session_reflects_live_session() {
         "fp обязателен"
     );
     // снимем mute — диагностика уходит (без bounce, живой snapshot)
-    core.mix_mute(Some(&[track_id]), false).await.expect("unmute");
-    let sug3 = core.mix_suggest_session().await.expect("session после unmute");
+    core.mix_mute(Some(&[track_id]), false)
+        .await
+        .expect("unmute");
+    let sug3 = core
+        .mix_suggest_session()
+        .await
+        .expect("session после unmute");
     assert!(
-        !sug3.suggestions.iter().any(|p| p.target.track_id == track_id
-            && p.delta_display == "заглушён"),
+        !sug3
+            .suggestions
+            .iter()
+            .any(|p| p.target.track_id == track_id && p.delta_display == "заглушён"),
         "после unmute диагностика уходит: {sug3:?}"
     );
     core.shutdown().await;
 }
-
 
 /// C12: master-словарь на демо-сессии — get_chains видит maximizer
 /// verbatim (pre-state), insert_plugin в свободный слот, занятый слот
@@ -1597,7 +1724,10 @@ async fn master_chains_and_inserts_on_demo_session() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+    assert!(
+        !core.get_bus_state().await.tracks.is_empty(),
+        "демо не загрузилась"
+    );
 
     // pre-state: цепь мастера — maximizer в слоте 0, params дословно
     let chains = core.get_chains("Master 1").await.expect("get_chains");
@@ -1622,7 +1752,10 @@ async fn master_chains_and_inserts_on_demo_session() {
         slot: None,
         params: None,
     };
-    let err = core.insert_plugin(&p.track, &p.plugin, p.slot, p.params.as_ref()).await.unwrap_err();
+    let err = core
+        .insert_plugin(&p.track, &p.plugin, p.slot, p.params.as_ref())
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("не в каталоге"), "got: {err}");
 
     // слот вне 0..9 — bounded
@@ -1652,24 +1785,51 @@ async fn master_chains_and_inserts_on_demo_session() {
     assert_eq!(res["params_applied"]["hpf_freq"], serde_json::json!(40.0));
 
     // chains видят вставку
-    let chains = core.get_chains("Master 1").await.expect("chains после insert");
-    let eq = chains.slots.iter().find(|s| s.slot == serde_json::json!(5)).expect("eq в цепи");
+    let chains = core
+        .get_chains("Master 1")
+        .await
+        .expect("chains после insert");
+    let eq = chains
+        .slots
+        .iter()
+        .find(|s| s.slot == serde_json::json!(5))
+        .expect("eq в цепи");
     assert_eq!(eq.plugin, "eq_7band");
 
     // правка существующего (занятый слот — легальный insert_params):
     // pre-state дословно отражается в chains
     let mut batch = std::collections::BTreeMap::new();
     batch.insert("threshold".to_string(), serde_json::json!(-3.0));
-    let r = core.insert_params("Master 1", 0, &batch).await.expect("insert_params");
+    let r = core
+        .insert_params("Master 1", 0, &batch)
+        .await
+        .expect("insert_params");
     assert!(!r.to_string().is_empty());
-    let chains = core.get_chains("Master 1").await.expect("chains после правки");
-    let max = chains.slots.iter().find(|s| s.plugin == "maximizer").unwrap();
-    assert_eq!(max.params["threshold"], serde_json::json!(-3.0), "pre-state виден дословно");
+    let chains = core
+        .get_chains("Master 1")
+        .await
+        .expect("chains после правки");
+    let max = chains
+        .slots
+        .iter()
+        .find(|s| s.plugin == "maximizer")
+        .unwrap();
+    assert_eq!(
+        max.params["threshold"],
+        serde_json::json!(-3.0),
+        "pre-state виден дословно"
+    );
 
     // bypass-тумблер туда-обратно
-    let r = core.insert_bypass("Master 1", 0, true).await.expect("bypass");
+    let r = core
+        .insert_bypass("Master 1", 0, true)
+        .await
+        .expect("bypass");
     assert_eq!(r["bypass"], serde_json::json!(true));
-    let r = core.insert_bypass("Master 1", 0, false).await.expect("bypass off");
+    let r = core
+        .insert_bypass("Master 1", 0, false)
+        .await
+        .expect("bypass off");
     assert_eq!(r["bypass"], serde_json::json!(false));
 
     // insert_param на пустой слот — bounded-ошибка движка («empty slot»)
@@ -1683,8 +1843,13 @@ async fn master_chains_and_inserts_on_demo_session() {
     );
 
     // remove возвращает слот в пустоту
-    core.insert_remove("Master 1", 5).await.expect("insert_remove");
-    let chains = core.get_chains("Master 1").await.expect("chains после remove");
+    core.insert_remove("Master 1", 5)
+        .await
+        .expect("insert_remove");
+    let chains = core
+        .get_chains("Master 1")
+        .await
+        .expect("chains после remove");
     assert!(
         !chains.slots.iter().any(|s| s.slot == serde_json::json!(5)),
         "слот 5 после remove: {:?}",
@@ -1702,7 +1867,10 @@ async fn master_chains_and_inserts_on_demo_session() {
 async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
     let an_cfg = resolve_audio_analyzer();
     if !an_cfg.command.is_file() {
-        eprintln!("SKIP: audio-analyzer не найден ({})", an_cfg.command.display());
+        eprintln!(
+            "SKIP: audio-analyzer не найден ({})",
+            an_cfg.command.display()
+        );
         return;
     }
     let engine_bin = resolve_soundcraft().command;
@@ -1744,7 +1912,10 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    assert!(!core.get_bus_state().await.tracks.is_empty(), "демо не загрузилась");
+    assert!(
+        !core.get_bus_state().await.tracks.is_empty(),
+        "демо не загрузилась"
+    );
 
     // сценарий 1: луп проанализирован (эталон) и добавлен дорожкой (C9).
     // Файл — пульс-синус: crest ≈ 16 дБ (GLUE рождаётся), TP ≈ −8.7
@@ -1753,7 +1924,12 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
     write_burst_wav(&wav);
     core.analyze_loop(&wav).await.expect("эталон лупа");
     let imported = core.import_audio(&wav).await.expect("луп дорожкой");
-    assert!(!imported["imported"].as_array().expect("imported[]").is_empty());
+    assert!(
+        !imported["imported"]
+            .as_array()
+            .expect("imported[]")
+            .is_empty()
+    );
     // движок называет трек по имени файла в imports ({ts}_{stem}) —
     // берём фактическое имя из снимка (резолв по стему, как в ядре)
     let track_name = {
@@ -1782,7 +1958,9 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
     use l2t_core::contract::MixProposalKind as K;
     assert_eq!(sug.mode, l2t_core::contract::MixSource::Master);
     assert!(
-        sug.suggestions.iter().all(|p| p.subject == Some(MasterSubject::LoopTrack)),
+        sug.suggestions
+            .iter()
+            .all(|p| p.subject == Some(MasterSubject::LoopTrack)),
         "бейдж субъекта на всех карточках"
     );
     assert!(
@@ -1794,9 +1972,16 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
         .iter()
         .find(|p| p.kind == K::GainBalance)
         .expect("GAIN рождается: пульс тише цели Spotify");
-    assert_eq!(gain.grade, l2t_core::contract::ProposalGrade::Rule, "гейн — RULE");
+    assert_eq!(
+        gain.grade,
+        l2t_core::contract::ProposalGrade::Rule,
+        "гейн — RULE"
+    );
     assert_eq!(gain.confidence, 1.0, "RULE: conf не рисуется");
-    assert_eq!(gain.target.track_name, track_name, "субъект резолвится из эталона");
+    assert_eq!(
+        gain.target.track_name, track_name,
+        "субъект резолвится из эталона"
+    );
     let glue = sug
         .suggestions
         .iter()
@@ -1886,7 +2071,9 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
         .await
         .expect("master_suggest master");
     assert!(
-        sug.suggestions.iter().all(|p| p.subject == Some(MasterSubject::Master)),
+        sug.suggestions
+            .iter()
+            .all(|p| p.subject == Some(MasterSubject::Master)),
         "сценарий 2 — субъект Master"
     );
     let ceiling = sug
@@ -1895,10 +2082,15 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
         .find(|p| p.kind == K::CeilingLimit)
         .expect("CEILING рождается: TP микса выше −1 после +12 дБ");
     assert_eq!(ceiling.grade, l2t_core::contract::ProposalGrade::Rule);
-    assert_eq!(ceiling.slot, maximizer_before.slot.as_u64().map(|n| n as u8), "правка существующего слота");
+    assert_eq!(
+        ceiling.slot,
+        maximizer_before.slot.as_u64().map(|n| n as u8),
+        "правка существующего слота"
+    );
     assert_eq!(ceiling.plugin.as_deref(), Some("maximizer"));
     assert!(
-        ceiling.rationale.contains("стоит maximizer") && ceiling.rationale.contains("не второй лимитер"),
+        ceiling.rationale.contains("стоит maximizer")
+            && ceiling.rationale.contains("не второй лимитер"),
         "спека §2.4: {}",
         ceiling.rationale
     );
@@ -1920,9 +2112,20 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
     let applied = core.apply_mix(std::slice::from_ref(ceiling)).await;
     assert_eq!(applied.failed.len(), 0, "CEILING применился: {:?}", applied);
     assert_eq!(applied.applied[0].command, "mix.insert_params");
-    let chains = core.get_chains("Master 1").await.expect("chains после правки");
-    let max = chains.slots.iter().find(|s| s.plugin == "maximizer").unwrap();
-    assert_eq!(max.params["ceiling"], serde_json::json!(-1.0), "ceiling применён");
+    let chains = core
+        .get_chains("Master 1")
+        .await
+        .expect("chains после правки");
+    let max = chains
+        .slots
+        .iter()
+        .find(|s| s.plugin == "maximizer")
+        .unwrap();
+    assert_eq!(
+        max.params["ceiling"],
+        serde_json::json!(-1.0),
+        "ceiling применён"
+    );
     if let Some(pre) = pre_ceiling {
         let mut restore = std::collections::BTreeMap::new();
         restore.insert("ceiling".to_string(), pre);
@@ -1937,10 +2140,12 @@ async fn master_suggest_births_cards_per_rules_and_applies_via_slots() {
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.starts_with("master-bounce-"))
         .collect();
-    assert!(leftovers.is_empty(), "bounce-файлы не копятся: {leftovers:?}");
+    assert!(
+        leftovers.is_empty(),
+        "bounce-файлы не копятся: {leftovers:?}"
+    );
     core.shutdown().await;
 }
-
 
 /// **Рабочая сессия движка** (зазор №1, ратифицировано): create→tempo→
 /// import→автосейв→reopen в НОВОМ движке→inspect показывает всё; идемпотентный
@@ -1957,8 +2162,11 @@ async fn working_session_lifecycle_and_persistence() {
         name: "soundcraft",
         command: resolve_soundcraft().command,
         args: vec![
-            "mcp".into(), "--automation-read-root".into(), ws.display().to_string(),
-            "--automation-write-root".into(), ws.display().to_string(),
+            "mcp".into(),
+            "--automation-read-root".into(),
+            ws.display().to_string(),
+            "--automation-write-root".into(),
+            ws.display().to_string(),
         ],
         env: HashMap::new(),
     };
@@ -1973,20 +2181,32 @@ async fn working_session_lifecycle_and_persistence() {
     let session = ws.join("cockpit.scraft");
     let staging = ws.join("staging");
     let mut core = CockpitCore::connect_in(an_cfg.clone(), mg_cfg.clone(), staging.clone()).await;
-    core.attach_engine(engine_cfg.clone()).await.expect("движок поднялся");
+    core.attach_engine(engine_cfg.clone())
+        .await
+        .expect("движок поднялся");
 
     // 1) сессии нет → создаётся и сразу сохраняется
-    core.session_open_or_create(&session).await.expect("create+save");
-    assert!(session.is_file(), "файл сессии существует с первого запуска");
+    core.session_open_or_create(&session)
+        .await
+        .expect("create+save");
+    assert!(
+        session.is_file(),
+        "файл сессии существует с первого запуска"
+    );
     assert_eq!(core.session_path(), Some(session.as_path()));
 
     // 2) adopt + accept: автосейв пишет изменения в файл
-    core.adopt_loop(90.0, "A minor", "lifecycle-test").await.expect("adopt");
+    core.adopt_loop(90.0, "A minor", "lifecycle-test")
+        .await
+        .expect("adopt");
     let s = core
         .generate_part(Part::Bass, json!({"bpm": 90, "key": "A minor"}))
         .await
         .expect("generate");
-    let acc = core.accept_part(Part::Bass, s.version).await.expect("accept→import");
+    let acc = core
+        .accept_part(Part::Bass, s.version)
+        .await
+        .expect("accept→import");
     assert!(!acc.imported_tracks.is_empty());
 
     // 2b) P-Mix groundwork: живой mix_volume на рабочей сессии standalone-
@@ -1999,9 +2219,7 @@ async fn working_session_lifecycle_and_persistence() {
             .find_map(|t| t.get("id").and_then(serde_json::Value::as_u64))
             .expect("трек партии в сессии")
     };
-    let vol_before = core
-        .mix_snapshot()
-        .await["tracks"]
+    let vol_before = core.mix_snapshot().await["tracks"]
         .as_array()
         .unwrap()
         .iter()
@@ -2041,15 +2259,28 @@ async fn working_session_lifecycle_and_persistence() {
 
     // 5) НОВЫЙ движок открывает СОХРАНЁННУЮ сессию — всё на месте
     let mut core2 = CockpitCore::connect_in(an_cfg, mg_cfg, ws.join("staging")).await;
-    core2.attach_engine(engine_cfg).await.expect("второй движок");
-    core2.session_open_or_create(&session).await.expect("reopen");
+    core2
+        .attach_engine(engine_cfg)
+        .await
+        .expect("второй движок");
+    core2
+        .session_open_or_create(&session)
+        .await
+        .expect("reopen");
     let state = core2.get_bus_state().await;
     let sv = serde_json::to_value(&state).unwrap();
     assert_eq!(sv["engine"], json!("up"));
     assert_eq!(sv["tempo"], json!(90.0), "tempo пережил reopen");
-    assert_eq!(sv["key_marker"], json!("A minor"), "key-маркер пережил reopen");
+    assert_eq!(
+        sv["key_marker"],
+        json!("A minor"),
+        "key-маркер пережил reopen"
+    );
     assert_eq!(sv["session_name"], json!("cockpit"));
     let tracks = sv["tracks"].as_array().unwrap();
-    assert!(tracks.iter().any(|t| t["kind"] == json!("instrument")), "партия в сессии: {sv}");
+    assert!(
+        tracks.iter().any(|t| t["kind"] == json!("instrument")),
+        "партия в сессии: {sv}"
+    );
     core2.shutdown().await;
 }

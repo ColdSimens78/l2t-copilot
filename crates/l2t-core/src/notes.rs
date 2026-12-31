@@ -36,11 +36,9 @@ type ActiveNotes = Vec<((u8, u8), VecDeque<(u64, u8)>)>;
 
 /// Прочитать .mid в конверт нот. Ошибка формата — bounded `CoreError::Tool`.
 pub fn load_notes(path: &Path) -> CoreResult<NotesEnvelope> {
-    let bytes = std::fs::read(path).map_err(|e| {
-        CoreError::Tool {
-            tool: "midi_io.load_notes".into(),
-            message: format!("не прочитал {}: {e}", path.display()),
-        }
+    let bytes = std::fs::read(path).map_err(|e| CoreError::Tool {
+        tool: "midi_io.load_notes".into(),
+        message: format!("не прочитал {}: {e}", path.display()),
     })?;
     let smf = Smf::parse(&bytes).map_err(|e| CoreError::Tool {
         tool: "midi_io.load_notes".into(),
@@ -52,7 +50,7 @@ pub fn load_notes(path: &Path) -> CoreResult<NotesEnvelope> {
             return Err(CoreError::Tool {
                 tool: "midi_io.load_notes".into(),
                 message: "SMPTE-timecode не поддерживается (ждём Metrical/TPQ)".into(),
-            })
+            });
         }
     };
     let mut bpm: Option<f64> = None;
@@ -100,11 +98,7 @@ pub fn load_notes(path: &Path) -> CoreResult<NotesEnvelope> {
     })
 }
 
-fn queue_of(
-    active: &mut ActiveNotes,
-    channel: u8,
-    note: u8,
-) -> &mut VecDeque<(u64, u8)> {
+fn queue_of(active: &mut ActiveNotes, channel: u8, note: u8) -> &mut VecDeque<(u64, u8)> {
     if let Some(idx) = active.iter().position(|(k, _)| *k == (channel, note)) {
         &mut active[idx].1
     } else {
@@ -118,7 +112,13 @@ fn close(active: &mut ActiveNotes, channel: u8, note: u8, end: u64, out: &mut Ve
     if let Some(idx) = active.iter().position(|(k, _)| *k == (channel, note))
         && let Some((start, velocity)) = active[idx].1.pop_front()
     {
-        out.push(Note { note, start, end, velocity, channel });
+        out.push(Note {
+            note,
+            start,
+            end,
+            velocity,
+            channel,
+        });
     }
 }
 
@@ -176,7 +176,13 @@ mod tests {
         assert_eq!(env.note_count, 1);
         assert_eq!(
             env.notes[0],
-            Note { note: 60, start: 0, end: 240, velocity: 100, channel: 0 }
+            Note {
+                note: 60,
+                start: 0,
+                end: 240,
+                velocity: 100,
+                channel: 0
+            }
         );
     }
 }
