@@ -68,7 +68,7 @@ function EngineLamp() {
 }
 
 export function TopBar() {
-  const { busState, setDrawerOpen, drawerOpen, sessionInfo, xray, serial } = useCockpit();
+  const { busState, setDrawerOpen, drawerOpen, sessionInfo, xray, serial, unit } = useCockpit();
   const [transportHint, setTransportHint] = useState(false);
 
   // сессия окна — её файл (ui-v04-spec §1.2): он опознаваем и на прогреве, и
@@ -163,7 +163,7 @@ export function TopBar() {
         шина
       </Button>
       <ThemeRocker />
-      <Plate failed={failed} serial={serial} session={session} title={sessionTitle} />
+      <Plate failed={failed} serial={serial} session={session} title={sessionTitle} unit={unit} />
     </header>
   );
 }

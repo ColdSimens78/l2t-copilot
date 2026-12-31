@@ -54,7 +54,7 @@ import {
 } from "@/lib/parts";
 import { fmt } from "@/lib/format";
 import { resolveLaunch, restoredToast, sessionErrorToast, type LaunchState } from "@/lib/launch";
-import { serialOf } from "@/lib/serial";
+import { serialOf, unitOf } from "@/lib/serial";
 import { readTheme, switchTheme, type Theme } from "@/lib/theme";
 import { targetLabel } from "@/lib/xray";
 import {
@@ -333,6 +333,8 @@ export interface CockpitStore {
   loopReference: LoopRef | null;
   /** Серийник шильды-паспорта: хэш манифеста, прочитанного на старте окна. */
   serial: string | null;
+  /** Номер прибора на шильде — из пути файла сессии, тот же хэш. */
+  unit: string | null;
   /** С какого момента движок непрерывно в прогреве (мс); null — не в прогреве. */
   engineWakingSince: number | null;
   /** [переанализировать]: собрать X-Ray заново по сохранённому пути эталона. */
@@ -411,6 +413,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
   // ── рабочая сессия из окна: старт ──
   const [sessionInfo, setSessionInfo] = useState<SessionInfo | null>(null);
   const [serial, setSerial] = useState<string | null>(null);
+  const [unit, setUnit] = useState<string | null>(null);
   const [loopReference, setLoopReference] = useState<LoopRef | null>(null);
   /** null — факт запуска ещё не устоялся: движок не поднимался либо снимка сессии нет. */
   const [launchResolved, setLaunchResolved] = useState<LaunchState | null>(null);
@@ -546,7 +549,9 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
         if (cancelled) return;
         setSessionInfo(session);
         setLoopReference(reference);
-        setSerial(serialOf(records));
+        // паспорт прибора — путь файла сессии: тот же проект, тот же серийник
+        setSerial(serialOf(session?.path ?? null));
+        setUnit(unitOf(session?.path ?? null));
         setChannels((map) =>
           PART_ORDER.reduce<Record<PartId, ChannelState>>(
             (next, part) => ({ ...next, [part]: restoreVersions(part, next[part], records) }),
@@ -1159,6 +1164,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       loopReference,
       reanalyzeReference,
       serial,
+      unit,
       engineWakingSince,
     }),
     [
@@ -1175,7 +1181,7 @@ export function CockpitProvider({ children }: { children: ReactNode }) {
       toggleAb, aiTab, checkTargetRequest, requestCheckTab,
       acceptanceStats, acceptanceError, refreshAcceptanceStats,
       sessionInfo, launchResolved, warming, warmingQuiet, hasProject, loopReference, reanalyzeReference,
-      serial, engineWakingSince,
+      serial, unit, engineWakingSince,
     ],
   );
 
