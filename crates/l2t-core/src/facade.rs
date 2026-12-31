@@ -2834,6 +2834,20 @@ fn sub_median_gap_db(bands: &std::collections::BTreeMap<String, f64>) -> Option<
     Some(round2(10.0 * (sub / median).log10()))
 }
 
+/// Медиана чисел; чётная длина — середина двух средних. Пусто — None.
+fn median_of(mut values: Vec<f64>) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let n = values.len();
+    Some(if n % 2 == 1 {
+        values[n / 2]
+    } else {
+        (values[n / 2 - 1] + values[n / 2]) / 2.0
+    })
+}
+
 /// Планер мастер-карточек (спека ui-mastering-v0 §5 — таблица рождения):
 /// чистая функция над замером субъекта и цепями движка. Порядок = сигнальный
 /// порядок цепи: GAIN → CEILING → полка → GLUE. HPF-мусор отдельной карточкой
@@ -2852,6 +2866,10 @@ fn plan_master_cards(
         MasterSubject::Master => "микс",
     };
 
+    // Гейн карточки GAIN — нужен секции CEILING: подъём гейна поднимает и
+    // пик, потолок проверяется на проекции.
+    let mut gain_effective = 0.0f64;
+
     // 1) GAIN (RULE): громкость до цели платформы/лупа; подъём ограничен
     // запасом по пику (R2), дожим выше цели не предлагаем (спека §8).
     if let Some(goal) = goal_lufs {
@@ -2861,11 +2879,18 @@ fn plan_master_cards(
             let mut note = String::new();
             let mut effective = delta;
             if delta > 0.0 && delta > headroom {
-                note = "запас по пику мал — гейн ограничен, дальше лимитер/ceiling".into();
+                note = if round2(m.true_peak + headroom.max(0.0)) > MASTER_CEILING_DBTP {
+                    "запас по пику мал — гейн ограничен; пик после подъёма выше \
+                     потолка −1.0 — нужен лимитер (карточка ceiling)"
+                        .into()
+                } else {
+                    "запас по пику мал — гейн ограничен, дальше лимитер/ceiling".into()
+                };
                 effective = headroom.max(0.0);
             }
             let effective = round2(effective);
             if effective.abs() >= 0.05 {
+                gain_effective = effective;
                 let dir = if delta > 0.0 {
                     "тише"
                 } else {
@@ -2907,21 +2932,28 @@ fn plan_master_cards(
         }
     }
 
-    // 2) CEILING (RULE): TP > −1.0 dBTP — maximizer ceiling −1.0; модуль
-    // уже в цепи — карточка правки его ручки (спека §2.4, rationale честно
-    // называет предмет), нет — вставка.
-    if m.true_peak > MASTER_CEILING_DBTP {
+    // 2) CEILING (RULE): пик после карточки GAIN (проекция TP + гейн —
+    // ограниченный запасом подъём иначе оставил бы −0.1 dBFS без лимитера)
+    // выше −1.0 dBTP — maximizer ceiling −1.0; модуль уже в цепи — карточка
+    // правки его ручки (спека §2.4, rationale честно называет предмет),
+    // нет — вставка.
+    let projected_tp = round2(m.true_peak + gain_effective);
+    if projected_tp > MASTER_CEILING_DBTP {
         let slot = occupied_numeric_slot(chains, "maximizer");
+        let peak_word = if gain_effective > 0.0 {
+            "пик после подъёма гейна"
+        } else {
+            "пик"
+        };
         let rationale = match slot {
             Some(slot) => format!(
-                "пик {:.1} выше потолка −1.0: на {} стоит maximizer (слот {slot}) — \
-                 предлагаю его ceiling, а не второй лимитер",
-                m.true_peak, track.name
+                "{peak_word} {projected_tp:.1} выше потолка −1.0: на {} стоит maximizer \
+                 (слот {slot}) — предлагаю его ceiling, а не второй лимитер",
+                track.name
             ),
             None => format!(
-                "пик {:.1} выше потолка −1.0: вставить maximizer с ceiling \
-                 {MASTER_CEILING_VALUE:.1} (запас по пику)",
-                m.true_peak
+                "{peak_word} {projected_tp:.1} выше потолка −1.0: вставить maximizer с ceiling \
+                 {MASTER_CEILING_VALUE:.1} (запас по пику)"
             ),
         };
         let mut params = std::collections::BTreeMap::new();
@@ -2953,8 +2985,8 @@ fn plan_master_cards(
     match subject {
         MasterSubject::Master => {
             if let Some(loop_bands) = loop_bands {
-                // самый большой разрыв микса к лупу среди общих полос
-                let mut gaps: Vec<(&str, f64)> = m
+                // разрывы микса к лупу по общим полосам: gap = 10·log10(микс/луп)
+                let gaps: Vec<(&str, f64)> = m
                     .bands
                     .iter()
                     .filter_map(|(name, v)| {
@@ -2963,21 +2995,38 @@ fn plan_master_cards(
                             .map(|l| (name.as_str(), band_delta_db(*v, *l)))
                     })
                     .collect();
-                gaps.sort_by(|a, b| {
-                    b.1.abs()
-                        .partial_cmp(&a.1.abs())
+                // Громкость — не тональность: микс, в целом громче лупа,
+                // «громче лупа» в каждой полосе примерно на одну величину —
+                // это факт для GAIN, а не для полки. Основание карточки —
+                // отклонение полосы от типичного сдвига уровня (медианы
+                // разрывов; менее трёх общих полос — сам разрыв).
+                let typical = if gaps.len() >= 3 {
+                    median_of(gaps.iter().map(|g| g.1).collect())
+                } else {
+                    None
+                };
+                let mut shapes: Vec<(&str, f64, f64)> = gaps
+                    .iter()
+                    .map(|(band, gap)| (*band, *gap, round2(gap - typical.unwrap_or(0.0))))
+                    .collect();
+                shapes.sort_by(|a, b| {
+                    b.2.abs()
+                        .partial_cmp(&a.2.abs())
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
-                if let Some((band, gap)) = gaps.first()
-                    && gap.abs() >= TONAL_GAP_DB
+                if let Some((band, gap, shape_gap)) = shapes.first()
+                    && shape_gap.abs() >= TONAL_GAP_DB
                     && let Some(knob) = shelf_knob_for_band(band)
                 {
-                    // четверть разрыва, кламп ±3 дБ: суждение подаёт
-                    // направление, A/B решает (спека §4.3: «+4.4 дБ →
-                    // low_shelf +1.0»)
-                    let knob_delta = round2(gap * 0.25).clamp(-3.0, 3.0);
+                    // Четверть разрыва, кламп ±3 дБ: суждение подаёт
+                    // направление, A/B решает. Знак — к лупу: полоса микса
+                    // громче лупа (shape_gap > 0) — срез; миксу не хватает
+                    // (shape_gap < 0) — подъём (спека §4.3: «миксу не хватает
+                    // суб-баса относительно лупа (+4.4 dB разрыв): low_shelf
+                    // +1.0 dB»).
+                    let knob_delta = round2(-shape_gap * 0.25).clamp(-3.0, 3.0);
                     if knob_delta.abs() >= 0.5 {
-                        let dir = if *gap > 0.0 {
+                        let dir = if *shape_gap > 0.0 {
                             "громче"
                         } else {
                             "тише"
@@ -2985,6 +3034,15 @@ fn plan_master_cards(
                         let slot = occupied_numeric_slot(chains, "eq_7band");
                         let mut params = std::collections::BTreeMap::new();
                         params.insert(knob.to_string(), json!(knob_delta));
+                        let mut rationale =
+                            format!("спектр к лупу: {band} {dir} на {:.1} дБ", shape_gap.abs());
+                        if let Some(typical) = typical.filter(|t| t.abs() >= 0.5) {
+                            rationale.push_str(&format!(
+                                " (к лупу {gap:+.1} дБ при типичном сдвиге уровня \
+                                 {typical:+.1})"
+                            ));
+                        }
+                        rationale.push_str(&format!(" — полка {knob} {knob_delta:+.1} дБ"));
                         seeds.push(MixSeed {
                             kind: MixProposalKind::TonalShape,
                             track_id: track.id,
@@ -2994,15 +3052,11 @@ fn plan_master_cards(
                             delta_db: None,
                             pan: None,
                             delta_display: format!("{knob} {knob_delta:+.1} дБ"),
-                            rationale: format!(
-                                "из Self-Check-сравнения: {band} {dir} лупа на {:.1} дБ — \
-                                 полка {knob} {knob_delta:+.1} дБ",
-                                gap.abs()
-                            ),
+                            rationale,
                             lufs_delta: None,
-                            band_delta: Some(round2(*gap)),
+                            band_delta: Some(*shape_gap),
                             true_peak: None,
-                            confidence: round2((0.45 + gap.abs() * 0.02).min(0.6)),
+                            confidence: round2((0.45 + shape_gap.abs() * 0.02).min(0.6)),
                             grade: ProposalGrade::Guess,
                             slot,
                             plugin: Some("eq_7band".into()),
@@ -3761,6 +3815,67 @@ mod tests {
         assert!(!g.rationale.contains("лимитер"));
     }
 
+    /// Потолок проверяется на пик ПОСЛЕ карточки GAIN: запас пика (−0.1)
+    /// выше потолка мастера (−1.0), поэтому ограниченный гейном подъём
+    /// оставил бы материал без лимитера, если CEILING смотреть по старому
+    /// пику. Запаса хватает — карточки нет.
+    #[test]
+    fn plan_ceiling_looks_at_peak_after_gain() {
+        let track = tl(28, "Master 1", "master", Some(0.0), None);
+        // цель −14, материал −19 при пике −2.0 (под потолком): нужно +5,
+        // запас 1.9 → гейн +1.9 поднимает пик до −0.1 — выше потолка −1.0
+        let m = mm(-19.0, -2.0, None, &[("mid", 1e-4)]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &m,
+            None,
+            &[],
+        );
+        let g = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::GainBalance)
+            .expect("гейн, срезанный запасом");
+        assert_eq!(g.delta_db, Some(1.9));
+        assert!(g.rationale.contains("лимитер"), "{}", g.rationale);
+        let c = seeds
+            .iter()
+            .find(|s| s.kind == MixProposalKind::CeilingLimit)
+            .expect("CEILING на проекции пика, а не по старому пику");
+        assert!(
+            c.rationale.contains("пик после подъёма гейна -0.1"),
+            "{}",
+            c.rationale
+        );
+        assert_eq!(c.true_peak, Some(-2.0), "в метриках — измеренный пик");
+        assert!(
+            seeds
+                .iter()
+                .position(|s| s.kind == MixProposalKind::GainBalance)
+                < seeds
+                    .iter()
+                    .position(|s| s.kind == MixProposalKind::CeilingLimit),
+            "сигнальный порядок: GAIN → CEILING"
+        );
+        // запаса хватает (пик уходит в −3.0) — потолок не нарушен, карточки нет
+        let roomy = mm(-19.0, -8.0, None, &[("mid", 1e-4)]);
+        let seeds = plan_master_cards(
+            MasterSubject::Master,
+            Some(SPOTIFY_LUFS),
+            &track,
+            &roomy,
+            None,
+            &[],
+        );
+        assert_eq!(seeds[0].delta_db, Some(5.0), "подъём целиком, без клампа");
+        assert!(
+            seeds
+                .iter()
+                .all(|s| s.kind != MixProposalKind::CeilingLimit)
+        );
+    }
+
     /// CEILING — RULE по TP-арифметике: занятый слот максимайзером =
     /// карточка правки (slot Some), свободно = вставка (slot None);
     /// пик в запасе — карточки нет (спека §2.4/§5).
@@ -3837,12 +3952,19 @@ mod tests {
             .iter()
             .find(|s| s.kind == MixProposalKind::TonalShape)
             .expect("TONAL по разрыву к лупу");
+        // Знак — к лупу (спека §4.3): суб микса на +10 дБ громче лупа →
+        // срез, четверть разрыва = −2.5, а не подъём перекачанной полосы.
         assert_eq!(
             t.plugin_params.as_ref().unwrap().get("low_shelf_gain"),
-            Some(&serde_json::json!(2.5)),
-            "разрыв +10 дБ → четверть = +2.5"
+            Some(&serde_json::json!(-2.5)),
+            "полоса микса громче лупа → low_shelf вниз"
         );
         assert_eq!(t.band_delta, Some(10.0));
+        assert!(
+            t.rationale.contains("sub_bass громче на 10.0 дБ"),
+            "{}",
+            t.rationale
+        );
         assert!(
             (0.45..=0.6).contains(&t.confidence),
             "GUESS-диапазон спеки: {}",
@@ -3851,6 +3973,91 @@ mod tests {
         assert_eq!(t.grade, ProposalGrade::Guess);
         assert_eq!(t.plugin.as_deref(), Some("eq_7band"));
         assert_eq!(t.subject, Some(MasterSubject::Master));
+        // Пример спеки §4.3 дословно: миксу не хватает суб-баса (+4.4 дБ
+        // разрыва) → low_shelf +1.1 дБ
+        let lacking = mm(
+            -14.0,
+            -4.0,
+            None,
+            &[("sub_bass", 10f64.powf(-4.4 / 10.0) * 1e-4), ("mid", 1e-4)],
+        );
+        let spec = plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &lacking,
+            Some(&loop_bands),
+            &[],
+        );
+        let t = spec
+            .iter()
+            .find(|s| s.kind == MixProposalKind::TonalShape)
+            .expect("TONAL: миксу не хватает суб-баса");
+        assert_eq!(
+            t.plugin_params.as_ref().unwrap().get("low_shelf_gain"),
+            Some(&serde_json::json!(1.1)),
+            "недостающая полоса → подъём"
+        );
+        // Громкость — не тональность: микс в целом на +20 дБ громче лупа во
+        // всех общих полосах → форма спектра та же, карточки нет (факт для GAIN)
+        let loud = mm(
+            -14.0,
+            -4.0,
+            None,
+            &[
+                ("sub_bass", 1e-2),
+                ("bass", 1e-2),
+                ("mid", 1e-2),
+                ("highs", 1e-2),
+            ],
+        );
+        let loud_loop = BTreeMap::from([
+            ("sub_bass".to_string(), 1e-4),
+            ("bass".to_string(), 1e-4),
+            ("mid".to_string(), 1e-4),
+            ("highs".to_string(), 1e-4),
+        ]);
+        assert!(
+            plan_master_cards(
+                MasterSubject::Master,
+                None,
+                &track,
+                &loud,
+                Some(&loud_loop),
+                &[]
+            )
+            .iter()
+            .all(|s| s.kind != MixProposalKind::TonalShape)
+        );
+        // Форма при ровном сдвиге уровня: все полосы +20, одна +30 → срез
+        // ровно этой полосы на четверть её отклонения
+        let shaped = mm(
+            -14.0,
+            -4.0,
+            None,
+            &[
+                ("sub_bass", 1e-1),
+                ("bass", 1e-2),
+                ("mid", 1e-2),
+                ("highs", 1e-2),
+            ],
+        );
+        let t = plan_master_cards(
+            MasterSubject::Master,
+            None,
+            &track,
+            &shaped,
+            Some(&loud_loop),
+            &[],
+        )
+        .into_iter()
+        .find(|s| s.kind == MixProposalKind::TonalShape)
+        .expect("TONAL: одна полоса выше типичного сдвига");
+        assert_eq!(
+            t.plugin_params.as_ref().unwrap().get("low_shelf_gain"),
+            Some(&serde_json::json!(-2.5))
+        );
+        assert_eq!(t.band_delta, Some(10.0));
         // занятый слот eq — правка существующего
         let chains = vec![slot_at(serde_json::json!(5), "eq_7band")];
         let t = plan_master_cards(

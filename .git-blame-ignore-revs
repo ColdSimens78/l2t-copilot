@@ -1,0 +1,4 @@
+# Commits that only moved code (formatting), so that `git blame` shows the
+# change that matters. Enable once per clone:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+a90dfaa7e149276ec552673c213d09b2ffab3acd  # style(core): apply rustfmt to the crate
