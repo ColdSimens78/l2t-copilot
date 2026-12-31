@@ -1,6 +1,7 @@
 /**
  * Пустое состояние (дизайн-язык §3): гравированная caps-строка и одна строка-
- * совет курсивом Instrument Serif — «интонация мастера на табличке», скупо.
+ * совет курсивом PT Serif — «интонация мастера на табличке», скупо (у Instrument
+ * Serif нет кириллицы — он остался на шильде).
  * Подсказка моно — как действовать. Гравировка уже есть на корпусе (лоток) —
  * caps не повторяют её.
  */
@@ -25,7 +26,7 @@ export function Empty({
   return (
     <div className={cn("flex flex-col items-center gap-2.5 text-center", className)}>
       {caps ? <Caps>{caps}</Caps> : null}
-      <p className="font-serif text-[15px] leading-6 text-ink-soft italic">{children}</p>
+      <p className="font-voice text-[15px] leading-6 text-ink-soft italic">{children}</p>
       {hint ? <p className="text-ink-soft font-mono text-[11px] leading-4">{hint}</p> : null}
     </div>
   );
