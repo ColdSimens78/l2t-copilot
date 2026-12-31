@@ -323,7 +323,16 @@ def upstream(lock: dict) -> None:
         print(f"{name:14} пин {entry['tag']:10} {mark}")
 
 
+def _utf8_stdio() -> None:
+    """Консоль Windows пишет в cp1251/cp1252 — кириллица в сообщениях падает с
+    UnicodeEncodeError. Весь вывод сценариев — UTF-8 с заменой непечатаемого."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _utf8_stdio()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--lock", type=Path, default=DEFAULT_LOCK)
     sub = parser.add_subparsers(dest="command", required=True)

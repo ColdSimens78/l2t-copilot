@@ -30,6 +30,8 @@ jobs:
           - platform: windows-latest
           - platform: macos-latest
     runs-on: ${{ matrix.platform }}
+    env:
+      PYTHONUTF8: "1"   # консоль Windows — cp1251/cp1252; вывод сценариев — UTF-8
     steps:
       - uses: actions/checkout@v4
 

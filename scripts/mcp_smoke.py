@@ -150,6 +150,11 @@ def _execute_probe(smoke: Smoke, command: str, params: dict) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # Консоль Windows пишет в cp1251/cp1252 — кириллица ответов сервера падает
+    # с UnicodeEncodeError; весь вывод — UTF-8 с заменой непечатаемого.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--env", action="append", default=[], metavar="К=З",
                         help="переменная окружения процесса (можно много раз)")
