@@ -278,7 +278,7 @@ export function MixPanel() {
         ) : visibleCards.length === 0 && mixApplied.length === 0 ? (
           // no-suggestions: честный положительный ответ + путь перепроверки
           <Centered>
-            <Empty hint="Можно переанализировать после изменений микса.">
+            <Empty caps="nothing to fix" hint="Можно переанализировать после изменений микса.">
               Заметных перекосов не нашёл — баланс близок к лупу.
             </Empty>
             <Button
