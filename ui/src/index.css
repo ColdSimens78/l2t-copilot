@@ -130,14 +130,14 @@
   /* оранжевый — голос системы: активность ИИ и активные управления */
   --accent: #FF5C00;
   --accent-deep: #D64E00;
-  --accent-ink: #C24400;
+  --accent-ink: #B43F00;
 
   /* состояния: текст / LED */
-  --ok: #2F7D4F;
+  --ok: #2B7349;
   --ok-led: #35B36A;
-  --warn: #9A6A00;
+  --warn: #885E00;
   --warn-led: #F0A828;
-  --error: #C2372E;
+  --error: #BB352C;
   --error-led: #EF4B3A;
   --led-off: #B8B5AD;
 
@@ -222,7 +222,7 @@
   --ok-led: #4FC07F;
   --warn: #C9962E;
   --warn-led: #F5B84A;
-  --error: #D96A5C;
+  --error: #E77162;
   --error-led: #F25B48;
   --led-off: #4A473F;
 
