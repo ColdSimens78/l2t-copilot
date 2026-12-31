@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "comment": "Пины всего, что Windows-сборка кладёт рядом с приложением (каталог engines/). sha256 — дайджест ассета GitHub (поле digest релиза) либо дайджест файла на PyPI; scripts/engines.py проверяет каждый байт. Пин движка меняет только владелец: правка здесь + `engines.py verify` + сборка.",
+  "soundcraft": {
+    "repository": "storytold/soundcraft",
+    "tag": "v0.20.1",
+    "asset": "soundcraft-0.20.1-windows-x64-portable.zip",
+    "sha256": "9769223e26f727866b249fc5176caa8b3791a98c7d89e901b78f5f48aff03b82",
+    "license": "MIT OR Apache-2.0",
+    "files": {
+      "soundcraft-cli.exe": "soundcraft-cli.exe",
+      "LICENSE-MIT": "licenses/soundcraft/LICENSE-MIT",
+      "LICENSE-APACHE": "licenses/soundcraft/LICENSE-APACHE",
+      "NOTICE": "licenses/soundcraft/NOTICE",
+      "ATTRIBUTION.md": "licenses/soundcraft/ATTRIBUTION.md"
+    }
+  },
+  "audio_analyzer": {
+    "repository": "JuzzyDee/audio-analyzer-rs",
+    "tag": "v1.0.0",
+    "asset": "audio-analyzer-x86_64-pc-windows-msvc.zip",
+    "sha256": "591b503019f87f3abe99e9a1f6b97791052814006131e26ae6e3678a38a428bb",
+    "license": "MIT",
+    "license_from": "engines/licenses/audio-analyzer-rs/LICENSE",
+    "files": {
+      "mcp-server.exe": "mcp-server.exe"
+    }
+  },
+  "python": {
+    "repository": "astral-sh/python-build-standalone",
+    "tag": "20261215",
+    "commit": "e71e6429170678ded6b7c5033cb9a71254df6260",
+    "asset": "cpython-3.13.18+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "sha256": "8eeb270d51cc9cd544cb6c314719f170b251859b61016ec7915494d016ef5932",
+    "version": "3.13.18",
+    "license": "PSF-2.0 и лицензии входящих библиотек",
+    "license_from": "engines/licenses/python",
+    "strip_components": 1,
+    "into": "python"
+  },
+  "midi_gen_requirements": ["mido==1.3.3", "mcp==2.3.0", "httpx==0.28.1"],
+  "wheels": [
+    {"file": "annotated_types-0.8.0-py3-none-any.whl", "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0", "license": "MIT"},
+    {"file": "anyio-4.16.0-py3-none-any.whl", "sha256": "c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026", "license": "MIT"},
+    {"file": "attrs-26.1.0-py3-none-any.whl", "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309", "license": "MIT"},
+    {"file": "certifi-2026.11.20-py3-none-any.whl", "sha256": "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f", "license": "MPL-2.0"},
+    {"file": "cffi-2.1.1-cp313-cp313-win_amd64.whl", "sha256": "1aa5645c30469b09530c4ebca77ebf8f17618293c58f8549cb1a543a50236e7d", "license": "MIT-0"},
+    {"file": "click-8.5.1-py3-none-any.whl", "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37", "license": "BSD-3-Clause"},
+    {"file": "cryptography-50.0.2-cp311-abi3-win_amd64.whl", "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c", "license": "Apache-2.0 OR BSD-3-Clause"},
+    {"file": "h11-0.16.0-py3-none-any.whl", "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86", "license": "MIT"},
+    {"file": "httpcore-1.0.9-py3-none-any.whl", "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55", "license": "BSD-3-Clause"},
+    {"file": "httpcore2-2.16.2-py3-none-any.whl", "sha256": "16051ae2a42f776007543f32de9349a317b23d2cbb4e1456b4bac0e88b87419a", "license": "BSD-3-Clause"},
+    {"file": "httpx-0.28.1-py3-none-any.whl", "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", "license": "BSD-3-Clause"},
+    {"file": "httpx2-2.16.2-py3-none-any.whl", "sha256": "f05c13aade4c45dbf1c9060647a1058f0acad62398fad96e741269edb33d46f5", "license": "BSD-3-Clause"},
+    {"file": "idna-3.20-py3-none-any.whl", "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c", "license": "BSD-3-Clause"},
+    {"file": "jsonschema-4.26.0-py3-none-any.whl", "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce", "license": "MIT"},
+    {"file": "jsonschema_specifications-2025.9.1-py3-none-any.whl", "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe", "license": "MIT"},
+    {"file": "mcp-2.3.0-py3-none-any.whl", "sha256": "dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377", "license": "MIT"},
+    {"file": "mcp_types-2.3.0-py3-none-any.whl", "sha256": "968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d", "license": "MIT"},
+    {"file": "mido-1.3.3-py3-none-any.whl", "sha256": "01033c9b10b049e4436fca2762194ca839b09a4334091dd3c34e7f4ae674fd8a", "license": "MIT"},
+    {"file": "opentelemetry_api-1.45.2-py3-none-any.whl", "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34", "license": "Apache-2.0"},
+    {"file": "packaging-26.3-py3-none-any.whl", "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c", "license": "Apache-2.0 OR BSD-2-Clause"},
+    {"file": "pycparser-3.12-py3-none-any.whl", "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e", "license": "BSD-3-Clause"},
+    {"file": "pydantic-2.14.4-py3-none-any.whl", "sha256": "653a2ad9f6d8858529c77c72717d0ea991d6c6837fe683246b2f4b2bbfc3fadc", "license": "MIT"},
+    {"file": "pydantic_core-2.50.5-cp313-cp313-win_amd64.whl", "sha256": "d34c0d4dd4a318f2be788a60a972c3a1ed5da0155a7c06d6dd810dc5d60ad704", "license": "MIT"},
+    {"file": "pyjwt-2.15.1-py3-none-any.whl", "sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193", "license": "MIT"},
+    {"file": "python_multipart-0.0.34-py3-none-any.whl", "sha256": "ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91", "license": "Apache-2.0"},
+    {"file": "referencing-0.37.0-py3-none-any.whl", "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231", "license": "MIT"},
+    {"file": "rpds_py-2026.9.1-cp313-cp313-win_amd64.whl", "sha256": "3e93b2cd69a9830be33e03945cd7cda940a0a8bfcfbff41d6144f0cb0d3d8bd9", "license": "MIT"},
+    {"file": "sse_starlette-3.7.0-py3-none-any.whl", "sha256": "f1d3136caa12d129284fca3d2ded79bc9af943320b6472712955fea52a6d3eea", "license": "BSD-3-Clause"},
+    {"file": "starlette-1.10.0-py3-none-any.whl", "sha256": "478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", "license": "BSD-3-Clause"},
+    {"file": "truststore-0.10.5-py3-none-any.whl", "sha256": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", "license": "MIT"},
+    {"file": "typing_extensions-4.16.0-py3-none-any.whl", "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", "license": "PSF-2.0"},
+    {"file": "typing_inspection-0.4.5-py3-none-any.whl", "sha256": "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39", "license": "MIT"},
+    {"file": "uvicorn-0.54.0-py3-none-any.whl", "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf", "license": "BSD-3-Clause"}
+  ]
+}

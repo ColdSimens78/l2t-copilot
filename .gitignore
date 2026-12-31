@@ -19,6 +19,10 @@ target/
 # --- Node/pnpm (ui/) ---
 node_modules/
 
+# --- Движки внутри сборки: scripts/engines.py собирает их по engines/lock.json,
+#     в git они не лежат ---
+ui/src-tauri/engines/
+
 # --- Секреты и окружение ---
 .env
 .env.*
