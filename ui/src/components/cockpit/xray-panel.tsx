@@ -16,7 +16,7 @@
  * выбранная гипотеза темпа.
  */
 import type { ReactNode } from "react";
-import { ArrowRight, Check } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { useCockpit } from "@/store/cockpit";
 import { describeContext, stripKeyMarker } from "@/lib/parts";
 import { VOLATILE, basenameOf } from "@/lib/launch";
@@ -35,6 +35,7 @@ import { fmt, pct, signed } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Caps } from "@/components/hw/caps";
+import { KeyTurn } from "@/components/hw/key-turn";
 import { Led } from "@/components/hw/led";
 import { Empty } from "@/components/hw/empty";
 import { Notice } from "@/components/hw/notice";
@@ -324,29 +325,29 @@ export function XRayPanel() {
       </div>
 
       <Seam className="mt-2" />
-      <div className="flex shrink-0 flex-col gap-2 pt-2">
-        {note ? <div className="flex flex-col gap-0.5">{note}</div> : null}
-        {/* подсказка на обёртке: у выключенной кнопки она тоже видна */}
-        <span className="inline-flex" title={adoptTitle}>
+      <div className="flex shrink-0 items-start gap-3 pt-2">
+        {/* заметки о сессии и путь к каналам — слева; ключ-поворот (§4.2) — справа:
+            низ панели не растёт */}
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          {note ? <div className="flex flex-col gap-0.5">{note}</div> : null}
           <Button
-            disabled={applied || !engineUp || adopting}
-            onClick={() => void adoptLoop(chosenBpm, xray.key)}
+            onClick={requestRackFocus}
             size="sm"
-            variant="signal"
+            title="Каналы уже знают темп и тональность лупа"
+            variant="outline"
           >
-            <Check />
-            {applied ? "Применено к сессии" : adopting ? "Применяю…" : "Применить к сессии"}
+            К каналам
+            <ArrowRight />
           </Button>
-        </span>
-        <Button
-          onClick={requestRackFocus}
-          size="sm"
-          title="Каналы уже знают темп и тональность лупа"
-          variant="outline"
-        >
-          К каналам
-          <ArrowRight />
-        </Button>
+        </div>
+        <KeyTurn
+          busy={adopting}
+          disabled={applied || !engineUp || adopting}
+          name={applied ? "Применено к сессии" : adopting ? "Применяю…" : "Применить к сессии"}
+          onClick={() => void adoptLoop(chosenBpm, xray.key)}
+          on={applied}
+          title={adoptTitle}
+        />
       </div>
     </div>
   );
