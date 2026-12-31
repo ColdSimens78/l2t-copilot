@@ -379,9 +379,20 @@
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    /* тонкая полоса прокрутки в цвет линеек (стандартная бросается в глаза) */
-    scrollbar-width: thin;
-    scrollbar-color: var(--ink-faint) transparent;
+  }
+  /* Полоса прокрутки — постоянная, 4 px, в цвет линеек (дизайн-язык §7): за
+     сгибом должно быть видно, что там есть ещё. Оверлейная в покое невидима, а
+     стандартные scrollbar-width / scrollbar-color дают в движке окна именно
+     оверлей — поэтому псевдоэлементы WebKit (проверено харнессом). */
+  *::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: var(--ink-faint);
   }
   /* A sideways swipe at the end of a scroll is not the browser's back. */
   html,
